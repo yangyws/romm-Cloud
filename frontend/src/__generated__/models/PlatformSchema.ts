@@ -20,6 +20,8 @@ export type PlatformSchema = {
      * The number of roms on the platform that the caller can see.
      */
     rom_count: number;
+    local_rom_count?: number;
+    cloud_rom_count?: number;
     name: string;
     igdb_slug: (string | null);
     moby_slug: (string | null);

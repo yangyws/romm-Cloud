@@ -14,7 +14,7 @@ import {
   pendingMorphName,
   useViewTransition,
 } from "@/composables/useViewTransition";
-import { RImage } from "@/lib";
+import { RIcon, RImage } from "@/lib";
 import { shippedPlatformIconUrl } from "@/utils/platformIcons";
 import PlayModeBadge from "./PlayModeBadge.vue";
 
@@ -29,6 +29,8 @@ interface Props {
   fsSlug?: string | undefined;
   displayName: string;
   romCount?: number | null;
+  localRomCount?: number | null;
+  cloudRomCount?: number | null;
   artworkUrl?: string | null | undefined;
   category?: string | null | undefined;
   firstReleaseYear?: number | null | undefined;
@@ -41,6 +43,8 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   fsSlug: undefined,
   romCount: null,
+  localRomCount: null,
+  cloudRomCount: null,
   artworkUrl: null,
   category: null,
   firstReleaseYear: null,
@@ -172,7 +176,31 @@ const { emulator, mode, streamLabel } = usePlatformPlayable(() => props.slug);
         class="plat-tile__metadata"
         >{{ discoveryMetadata }}</span
       >
-      <span v-if="romCount != null">{{
+      <span
+        v-if="
+          romCount != null &&
+          ((localRomCount ?? 0) > 0 || (cloudRomCount ?? 0) > 0)
+        "
+        class="plat-tile__counts"
+      >
+        <span
+          v-if="(localRomCount ?? 0) > 0"
+          class="plat-tile__count-chip plat-tile__count-chip--nas"
+          title="NAS 本地 ROM 數量"
+        >
+          <RIcon name="mdi-harddisk" :size="11" />
+          {{ localRomCount }}
+        </span>
+        <span
+          v-if="(cloudRomCount ?? 0) > 0"
+          class="plat-tile__count-chip plat-tile__count-chip--cloud"
+          title="Minerva 雲端 ROM 數量"
+        >
+          <RIcon name="mdi-cloud-outline" :size="11" />
+          {{ cloudRomCount }}
+        </span>
+      </span>
+      <span v-else-if="romCount != null">{{
         t("collection.games-count", romCount, { named: { n: romCount } })
       }}</span>
     </template>
@@ -199,6 +227,35 @@ const { emulator, mode, streamLabel } = usePlatformPlayable(() => props.slug);
 
 .plat-tile__metadata {
   color: var(--r-color-fg-secondary);
+}
+
+.plat-tile__counts {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.plat-tile__count-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.plat-tile__count-chip--nas {
+  background: color-mix(in srgb, #2e7d32 22%, transparent);
+  color: #66bb6a;
+}
+
+.plat-tile__count-chip--cloud {
+  background: color-mix(in srgb, #0288d1 22%, transparent);
+  color: #4fc3f7;
 }
 
 html[data-bp~="xs"] .plat-tile--discovery :deep(.r-tile__icon),

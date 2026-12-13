@@ -88,6 +88,20 @@ class Platform(BaseModel):
         .scalar_subquery()
     )
 
+    local_rom_count = column_property(
+        select(func.count(Rom.id))
+        .where(Rom.platform_id == id, Rom.missing_from_fs.is_(False))
+        .correlate_except(Rom)
+        .scalar_subquery()
+    )
+
+    cloud_rom_count = column_property(
+        select(func.count(Rom.id))
+        .where(Rom.platform_id == id, Rom.missing_from_fs.is_(True))
+        .correlate_except(Rom)
+        .scalar_subquery()
+    )
+
     fs_size_bytes: Mapped[int] = column_property(
         select(func.coalesce(func.sum(Rom.fs_size_bytes), 0))
         .where(Rom.platform_id == id)

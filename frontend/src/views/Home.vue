@@ -542,6 +542,8 @@ function collectionCovers(c: {
             :fs-slug="p.fs_slug"
             :display-name="p.display_name"
             :rom-count="p.rom_count"
+            :local-rom-count="p.local_rom_count"
+            :cloud-rom-count="p.cloud_rom_count"
             variant="row"
           />
         </CardRow>

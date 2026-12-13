@@ -21,6 +21,10 @@ class PlatformSchema(BaseModel):
     """The name of the platform's folder in the library."""
     rom_count: int
     """The number of roms on the platform that the caller can see."""
+    local_rom_count: int = 0
+    """The number of local/NAS roms on the platform."""
+    cloud_rom_count: int = 0
+    """The number of cloud-only (Minerva) roms on the platform."""
     name: str
     igdb_slug: str | None
     moby_slug: str | None
