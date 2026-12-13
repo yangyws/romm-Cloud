@@ -547,7 +547,7 @@ async function loadCoverStatus() {
   }
 }
 
-async function startCoverPrefetch() {
+async function startCoverPrefetch(silent = false) {
   startingPrefetch.value = true;
   try {
     const { data } = await api.post<{
@@ -558,9 +558,13 @@ async function startCoverPrefetch() {
       running: boolean;
     }>(`/minerva/covers/prefetch/${props.platform.id}`);
     coverStatus.value = data;
-    snackbar.success("已啟動背景批次預抓封面");
+    if (!silent) {
+      snackbar.success("已啟動背景批次預抓封面");
+    }
   } catch {
-    snackbar.error("啟動背景預抓封面失敗");
+    if (!silent) {
+      snackbar.error("啟動背景預抓封面失敗");
+    }
   } finally {
     startingPrefetch.value = false;
   }
@@ -591,13 +595,22 @@ function formatEta(sec: number | null): string {
 
 watch(
   () => props.platform.id,
-  () => {
+  async () => {
     coverSessionStartDone = null;
     coverSessionStartAt = null;
     coverRatePerSec.value = 0;
-    void loadCatalogAndSynced();
-    void loadPlatformTasks();
-    void loadCoverStatus();
+    await Promise.all([
+      loadCatalogAndSynced(),
+      loadPlatformTasks(),
+      loadCoverStatus(),
+    ]);
+    if (
+      !coverStatus.value.running &&
+      (coverStatus.value.done < coverStatus.value.total ||
+        (props.platform.cloud_rom_count ?? 0) > 0)
+    ) {
+      void startCoverPrefetch(true);
+    }
   },
   { immediate: true },
 );
@@ -735,7 +748,7 @@ onUnmounted(() => {
           variant="tonal"
           size="sm"
           :disabled="startingPrefetch"
-          @click="startCoverPrefetch"
+          @click="startCoverPrefetch(false)"
         >
           <RIcon name="mdi-image-sync-outline" />
           {{ startingPrefetch ? "啟動中..." : "背景預抓封面" }}
