@@ -684,9 +684,96 @@ def guess_libretro_system(hint: str) -> str:
     return ""
 
 
+def resolve_libretro_system(
+    platform_slug: str = "",
+    fs_slug: str = "",
+    catalog_name: str = "",
+    platform_libretro_slug: str | None = None,
+) -> str:
+    """Resolve Libretro thumbnails folder name using RomM's full LIBRETRO_PLATFORM_LIST first."""
+    if platform_libretro_slug:
+        return platform_libretro_slug
+    try:
+        from handler.metadata.libretro_handler import LibretroHandler
+
+        lh = LibretroHandler()
+        for slug_candidate in (platform_slug, fs_slug):
+            if not slug_candidate:
+                continue
+            info = lh.get_platform(slug_candidate)
+            if info.get("libretro_slug"):
+                return str(info["libretro_slug"])
+    except Exception:
+        pass
+    return (
+        guess_libretro_system(catalog_name)
+        or guess_libretro_system(platform_slug)
+        or guess_libretro_system(fs_slug)
+    )
+
+
 def _libretro_sanitize_stem(file_name: str) -> str:
     stem = Path(file_name).stem
     return re.sub(r'[&*/:`<>?\\|"]', "_", stem)
+
+
+async def _fetch_libretro_cover_bytes(
+    client: httpx2.AsyncClient,
+    system_name: str,
+    file_name: str,
+) -> bytes | None:
+    """Fetch cover PNG using RomM's Libretro listing + fuzzy match, with direct URL fallback."""
+    stem = _libretro_sanitize_stem(file_name)
+    gh_repo = system_name.replace(" ", "_")
+
+    # 1. Try RomM's native LibretroThumbnailsService listing + JaroWinkler fuzzy matcher
+    try:
+        from adapters.services.libretro_thumbnails import LibretroThumbnailsService
+        from adapters.services.libretro_thumbnails_types import LibretroArtType
+        from handler.metadata.libretro_handler import LibretroHandler
+
+        svc = LibretroThumbnailsService()
+        lh = LibretroHandler()
+        for art_type in (
+            LibretroArtType.BOX_ART,
+            LibretroArtType.SCREENSHOT,
+            LibretroArtType.TITLE_SCREEN,
+        ):
+            listing = await svc.fetch_listing(system_name, art_type)
+            if not listing:
+                continue
+            matched = lh._match_art_name(stem, listing)
+            if not matched:
+                continue
+            art_urls = [
+                LibretroThumbnailsService.build_art_url(system_name, art_type, matched),
+                f"https://raw.githubusercontent.com/libretro-thumbnails/{gh_repo}/master/{art_type.value}/{quote(matched, safe='()!,\'')}",
+            ]
+            for url in art_urls:
+                try:
+                    resp = await client.get(url)
+                    if resp.status_code == 200 and resp.content.startswith(b"\x89PNG"):
+                        return resp.content
+                except Exception:
+                    continue
+    except Exception:
+        pass
+
+    # 2. Direct exact-name fallback
+    encoded_file = quote(f"{stem}.png", safe="()!,'")
+    for art_type in ("Named_Boxarts", "Named_Snaps", "Named_Titles"):
+        urls = [
+            f"https://thumbnails.libretro.com/{quote(system_name, safe='')}/{art_type}/{quote(stem + '.png', safe='')}",
+            f"https://raw.githubusercontent.com/libretro-thumbnails/{gh_repo}/master/{art_type}/{encoded_file}",
+        ]
+        for url in urls:
+            try:
+                resp = await client.get(url)
+                if resp.status_code == 200 and resp.content.startswith(b"\x89PNG"):
+                    return resp.content
+            except Exception:
+                continue
+    return None
 
 
 async def get_or_fetch_cover(system_name: str, file_name: str) -> Path | None:
@@ -694,7 +781,7 @@ async def get_or_fetch_cover(system_name: str, file_name: str) -> Path | None:
     if not system_name or not file_name:
         return None
     stem = _libretro_sanitize_stem(file_name)
-    key = hashlib.sha1(f"v2:{system_name}/{stem}".encode("utf-8")).hexdigest()
+    key = hashlib.sha1(f"v3:{system_name}/{stem}".encode("utf-8")).hexdigest()
     covers = _covers_dir()
     img_path = covers / f"{key}.png"
     miss_path = covers / f"{key}.miss"
@@ -704,23 +791,12 @@ async def get_or_fetch_cover(system_name: str, file_name: str) -> Path | None:
     if miss_path.is_file() and (time.time() - miss_path.stat().st_mtime) < 86400:
         return None
 
-    gh_repo = system_name.replace(" ", "_")
-    encoded_file = quote(f"{stem}.png", safe="()!,'")
     async with httpx2.AsyncClient(follow_redirects=True, timeout=10.0) as client:
-        for art_type in ("Named_Boxarts", "Named_Snaps"):
-            urls = [
-                f"https://raw.githubusercontent.com/libretro-thumbnails/{gh_repo}/master/{art_type}/{encoded_file}",
-                f"https://thumbnails.libretro.com/{quote(system_name, safe='')}/{art_type}/{quote(stem + '.png', safe='')}",
-            ]
-            for url in urls:
-                try:
-                    resp = await client.get(url)
-                    if resp.status_code == 200 and resp.content.startswith(b"\x89PNG"):
-                        img_path.write_bytes(resp.content)
-                        miss_path.unlink(missing_ok=True)
-                        return img_path
-                except Exception:
-                    continue
+        content = await _fetch_libretro_cover_bytes(client, system_name, file_name)
+        if content:
+            img_path.write_bytes(content)
+            miss_path.unlink(missing_ok=True)
+            return img_path
 
     miss_path.touch()
     return None
@@ -772,7 +848,7 @@ def get_cover_prefetch_status(platform_id: int) -> dict[str, Any]:
     now = time.time()
     for system_name, file_name in targets:
         stem = _libretro_sanitize_stem(file_name)
-        key = hashlib.sha1(f"v2:{system_name}/{stem}".encode("utf-8")).hexdigest()
+        key = hashlib.sha1(f"v3:{system_name}/{stem}".encode("utf-8")).hexdigest()
         img_path = covers / f"{key}.png"
         miss_path = covers / f"{key}.miss"
         if img_path.is_file():
@@ -800,7 +876,7 @@ async def _run_cover_prefetch(platform_id: int) -> None:
     pending: list[tuple[str, str, Path, Path]] = []
     for system_name, file_name in targets:
         stem = _libretro_sanitize_stem(file_name)
-        key = hashlib.sha1(f"v2:{system_name}/{stem}".encode("utf-8")).hexdigest()
+        key = hashlib.sha1(f"v3:{system_name}/{stem}".encode("utf-8")).hexdigest()
         img_path = covers / f"{key}.png"
         miss_path = covers / f"{key}.miss"
         if img_path.is_file():
@@ -813,26 +889,14 @@ async def _run_cover_prefetch(platform_id: int) -> None:
         return
 
     sem = asyncio.Semaphore(10)
-    async with httpx2.AsyncClient(follow_redirects=True, timeout=5.0) as client:
+    async with httpx2.AsyncClient(follow_redirects=True, timeout=8.0) as client:
         async def _fetch_one(system_name: str, file_name: str, img_path: Path, miss_path: Path) -> None:
-            stem = _libretro_sanitize_stem(file_name)
-            gh_repo = system_name.replace(" ", "_")
-            encoded_file = quote(f"{stem}.png", safe="()!,'")
             async with sem:
-                for art_type in ("Named_Boxarts", "Named_Snaps"):
-                    urls = [
-                        f"https://raw.githubusercontent.com/libretro-thumbnails/{gh_repo}/master/{art_type}/{encoded_file}",
-                        f"https://thumbnails.libretro.com/{quote(system_name, safe='')}/{art_type}/{quote(stem + '.png', safe='')}",
-                    ]
-                    for url in urls:
-                        try:
-                            resp = await client.get(url)
-                            if resp.status_code == 200 and resp.content.startswith(b"\x89PNG"):
-                                img_path.write_bytes(resp.content)
-                                miss_path.unlink(missing_ok=True)
-                                return
-                        except Exception:
-                            continue
+                content = await _fetch_libretro_cover_bytes(client, system_name, file_name)
+                if content:
+                    img_path.write_bytes(content)
+                    miss_path.unlink(missing_ok=True)
+                    return
                 miss_path.touch()
 
         await asyncio.gather(
@@ -1249,8 +1313,11 @@ async def sync_catalog_to_library(
 
     synced = await sync_online_platform(path, name)
     torrent_id = synced["id"]
-    libretro_sys = guess_libretro_system(synced["name"]) or guess_libretro_system(
-        platform.fs_slug
+    libretro_sys = resolve_libretro_system(
+        platform_slug=platform.slug,
+        fs_slug=platform.fs_slug,
+        catalog_name=synced["name"],
+        platform_libretro_slug=getattr(platform, "libretro_slug", None),
     )
 
     search_res = search_files(
