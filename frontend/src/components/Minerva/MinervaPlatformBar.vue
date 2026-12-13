@@ -561,9 +561,10 @@ async function startCoverPrefetch(silent = false) {
     if (!silent) {
       snackbar.success("已啟動背景批次預抓封面");
     }
-  } catch {
+  } catch (err: unknown) {
     if (!silent) {
-      snackbar.error("啟動背景預抓封面失敗");
+      const e = err as { response?: { data?: { detail?: string } } };
+      snackbar.error(e?.response?.data?.detail || "啟動背景預抓封面失敗");
     }
   } finally {
     startingPrefetch.value = false;

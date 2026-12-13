@@ -868,6 +868,10 @@ def get_cover_prefetch_status(platform_id: int) -> dict[str, Any]:
 
 
 async def _run_cover_prefetch(platform_id: int) -> None:
+    try:
+        _backfill_missing_cover_urls(platform_id)
+    except Exception as exc:
+        log.warning(f"Minerva: cover backfill warning for platform {platform_id}: {exc}")
     targets = _list_platform_cover_targets(platform_id)
     if not targets:
         return
@@ -907,37 +911,49 @@ async def _run_cover_prefetch(platform_id: int) -> None:
 
 def _backfill_missing_cover_urls(platform_id: int) -> None:
     """Populate `/api/minerva/cover` URLs for cloud ROMs that were synced before full platform rules."""
-    from sqlalchemy import select
+    from sqlalchemy import or_, select, update
     from handler.database.base_handler import sync_session
     from models import Platform, Rom
 
     with sync_session.begin() as session:
-        platform = session.get(Platform, platform_id)
-        if not platform:
+        prow = session.execute(
+            select(Platform.slug, Platform.fs_slug, Platform.libretro_slug).where(
+                Platform.id == platform_id
+            )
+        ).first()
+        if not prow:
             return
+        pslug, pfsslug, plibretro = prow
         libretro_sys = resolve_libretro_system(
-            platform_slug=platform.slug,
-            fs_slug=platform.fs_slug,
-            platform_libretro_slug=getattr(platform, "libretro_slug", None),
+            platform_slug=pslug or "",
+            fs_slug=pfsslug or "",
+            platform_libretro_slug=plibretro,
         )
         if not libretro_sys:
             return
-        roms = session.scalars(
-            select(Rom).where(
+        rows = session.execute(
+            select(Rom.id, Rom.fs_name).where(
                 Rom.platform_id == platform_id,
                 Rom.missing_from_fs.is_(True),
+                or_(Rom.url_cover.is_(None), Rom.url_cover == ""),
             )
         ).all()
-        for rom in roms:
-            if not rom.url_cover:
-                rom.url_cover = (
-                    "/api/minerva/cover"
-                    f"?name={quote(rom.fs_name, safe='')}&system={quote(libretro_sys, safe='')}"
-                )
+        if not rows:
+            return
+        sys_q = quote(libretro_sys, safe="")
+        updates = [
+            {
+                "id": rid,
+                "url_cover": f"/api/minerva/cover?name={quote(fs_name, safe='')}&system={sys_q}",
+            }
+            for rid, fs_name in rows
+            if fs_name
+        ]
+        if updates:
+            session.execute(update(Rom), updates)
 
 
 def start_cover_prefetch(platform_id: int) -> dict[str, Any]:
-    _backfill_missing_cover_urls(platform_id)
     existing = _COVER_PREFETCH_TASKS.get(platform_id)
     if not existing or existing.done():
         _COVER_PREFETCH_TASKS[platform_id] = asyncio.create_task(
