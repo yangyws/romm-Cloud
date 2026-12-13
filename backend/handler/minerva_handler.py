@@ -1379,22 +1379,55 @@ async def sync_catalog_to_library(
         session.info[FILTER_VALUES_BUMP_KEY] = True
 
         # Auto-group regional/revision variants of the same title in RomM's RomSiblingGroup
+        # Links both scraped Rom.name and filename-without-tags so local + cloud ROMs merge cleanly.
         all_platform_roms = session.execute(
             select(Rom.id, Rom.name, Rom.fs_name_no_tags, Rom.fs_name).where(
                 Rom.platform_id == platform.id
             )
         ).all()
-        buckets: dict[str, list[int]] = {}
-        for rid, rname, rnotags, rfsname in all_platform_roms:
-            key = _canonical_group_id(rnotags or rname or rfsname or "")
-            if key:
-                buckets.setdefault(key, []).append(rid)
-        multi_pairs = [
-            (rid, key)
-            for key, rids in buckets.items()
-            if len(rids) >= 2
-            for rid in rids
-        ]
+        n = len(all_platform_roms)
+        parent = list(range(n))
+
+        def _uf_find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def _uf_union(a: int, b: int) -> None:
+            ra, rb = _uf_find(a), _uf_find(b)
+            if ra != rb:
+                parent[rb] = ra
+
+        token_owner: dict[str, int] = {}
+        row_keys: list[str] = []
+        for idx, (_rid, rname, rnotags, rfsname) in enumerate(all_platform_roms):
+            primary_key = _canonical_group_id(rname or rnotags or rfsname or "")
+            row_keys.append(primary_key)
+            for cand in (rname or "", rnotags or "", rfsname or ""):
+                ck = _canonical_group_id(cand)
+                if not ck:
+                    continue
+                owner = token_owner.get(ck)
+                if owner is None:
+                    token_owner[ck] = idx
+                else:
+                    _uf_union(owner, idx)
+
+        comp_buckets: dict[int, list[int]] = {}
+        for idx in range(n):
+            comp_buckets.setdefault(_uf_find(idx), []).append(idx)
+
+        multi_pairs: list[tuple[int, str]] = []
+        for root_idx, idxs in comp_buckets.items():
+            if len(idxs) < 2:
+                continue
+            gkey = row_keys[root_idx] or next((row_keys[i] for i in idxs if row_keys[i]), "")
+            if not gkey:
+                continue
+            for i in idxs:
+                multi_pairs.append((all_platform_roms[i][0], gkey))
+
         if multi_pairs:
             _sync_minerva_sibling_groups(session, platform.id, multi_pairs)
 
