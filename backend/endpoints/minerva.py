@@ -264,6 +264,15 @@ async def resume_task(request: Request, gid: str):
         ) from exc
 
 
+@protected_route(router.delete, "/tasks/clear-finished", [Scope.ROMS_WRITE])
+async def clear_finished_tasks(
+    request: Request,
+    scope: str = Query(default="completed", pattern="^(completed|error|finished)$"),
+):
+    removed = await minerva_handler.clear_finished_tasks(scope=scope)
+    return {"removed": removed}
+
+
 @protected_route(router.delete, "/tasks/{gid}", [Scope.ROMS_WRITE])
 async def cancel_task(request: Request, gid: str):
     if not await minerva_handler.cancel_task(gid):

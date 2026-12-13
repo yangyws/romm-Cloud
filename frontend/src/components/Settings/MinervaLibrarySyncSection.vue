@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useSnackbar } from "@/composables/useSnackbar";
 import { RButton, RIcon } from "@/lib";
 import api from "@/services/api";
@@ -52,75 +52,7 @@ const loading = ref(false);
 const syncing = ref(false);
 const clearing = ref(false);
 const initializingPlatforms = ref(false);
-const syncingTwNames = ref(false);
-const twSyncPlatformId = ref<number | "all">("all");
-interface TwDiffEntry {
-  source: string;
-  key: string;
-  old: string;
-  new: string;
-  type: "added" | "updated";
-}
-const twSyncStatus = ref<{
-  running: boolean;
-  phase: string;
-  current: number;
-  total: number;
-  updated: number;
-  skipped: number;
-  dictionary_entries: number;
-  source_pushed_at?: string;
-  fetched_at?: number;
-  source_updated?: boolean;
-  platform_label?: string;
-  checked_sources?: string[];
-  updated_sources?: string[];
-  diff_added?: number;
-  diff_updated?: number;
-  diff_entries?: TwDiffEntry[];
-  updated_roms?: Array<{ name: string; zh: string }>;
-  error: string;
-} | null>(null);
-let twPollTimer: ReturnType<typeof setInterval> | null = null;
 const savingCloudConfig = ref(false);
-
-const twSourceDateText = computed(() => {
-  const s = twSyncStatus.value?.source_pushed_at;
-  if (!s) return "";
-  return s.replace("T", " ").replace("Z", " UTC");
-});
-
-const twSyncPct = computed(() => {
-  const s = twSyncStatus.value;
-  if (!s) return 0;
-  if (s.phase === "done") return 100;
-  if (s.phase === "fetching_dict" || !s.total) return 10;
-  return Math.min(99, Math.round((s.current / s.total) * 100));
-});
-
-const twSyncText = computed(() => {
-  const s = twSyncStatus.value;
-  if (!s) return "";
-  if (s.phase === "fetching_dict") {
-    return "正在逐一比對各平台 CSV 雜湊 (SHA) 與來源異動...";
-  }
-  if (s.phase === "matching") {
-    return `正在寫入遊戲中文別名：${s.current.toLocaleString()} / ${s.total.toLocaleString()}（已更新 ${s.updated.toLocaleString()} 款，對照庫 ${s.dictionary_entries.toLocaleString()} 筆）`;
-  }
-  if (s.phase === "done") {
-    const scope = s.platform_label ? `[${s.platform_label}] ` : "";
-    const checkedN = s.checked_sources?.length || 0;
-    const updN = s.updated_sources?.length || 0;
-    const srcTag = s.source_updated
-      ? `偵測到 ${updN}/${checkedN} 個來源 CSV 有更新`
-      : `已檢查 ${checkedN} 個來源 CSV，皆未異動`;
-    return `${scope}${srcTag}；遊戲更新 ${s.updated.toLocaleString()} 款（略過 ${s.skipped.toLocaleString()} 款，對照庫 ${s.dictionary_entries.toLocaleString()} 筆）`;
-  }
-  if (s.phase === "error") {
-    return `同步失敗：${s.error}`;
-  }
-  return "";
-});
 const showAdvancedRules = ref(false);
 const cloudEnabled = ref(false);
 const cloudConfig = ref({
@@ -152,86 +84,6 @@ async function handleInitEmptyPlatforms() {
     snackbar.error(e?.response?.data?.detail || "初始化平台資料夾失敗");
   } finally {
     initializingPlatforms.value = false;
-  }
-}
-
-function stopTwSyncPoll() {
-  if (twPollTimer) {
-    clearInterval(twPollTimer);
-    twPollTimer = null;
-  }
-}
-
-async function pollTwSyncStatus(notifyOnFinish = true) {
-  try {
-    const { data } = await api.get<{
-      running: boolean;
-      phase: string;
-      current: number;
-      total: number;
-      updated: number;
-      skipped: number;
-      dictionary_entries: number;
-      source_pushed_at?: string;
-      fetched_at?: number;
-      source_updated?: boolean;
-      error: string;
-    }>("/minerva/library/sync-tw-names/status");
-    if (data.phase !== "idle" || data.running || data.source_pushed_at) {
-      twSyncStatus.value = data;
-    }
-    syncingTwNames.value = Boolean(data.running);
-    if (!data.running) {
-      stopTwSyncPoll();
-      if (notifyOnFinish && data.phase === "done") {
-        snackbar.success(
-          `繁體中文名稱同步完成：更新 ${data.updated} 款遊戲（對照庫 ${data.dictionary_entries} 筆）`,
-        );
-      } else if (notifyOnFinish && data.phase === "error") {
-        snackbar.error(data.error || "繁體中文名稱同步失敗");
-      }
-    }
-  } catch {
-    // ignore transient poll errors
-  }
-}
-
-async function handleSyncTwNames(forceRefresh = false) {
-  syncingTwNames.value = true;
-  try {
-    const pidQuery =
-      twSyncPlatformId.value !== "all" ? `&platform_id=${twSyncPlatformId.value}` : "";
-    const { data } = await api.post<{
-      running: boolean;
-      phase: string;
-      current: number;
-      total: number;
-      updated: number;
-      skipped: number;
-      dictionary_entries: number;
-      source_pushed_at?: string;
-      fetched_at?: number;
-      source_updated?: boolean;
-      platform_label?: string;
-      checked_sources?: string[];
-      updated_sources?: string[];
-      diff_added?: number;
-      diff_updated?: number;
-      diff_entries?: TwDiffEntry[];
-      updated_roms?: Array<{ name: string; zh: string }>;
-      error: string;
-    }>(
-      `/minerva/library/sync-tw-names?check_update=true&force_refresh=${forceRefresh ? "true" : "false"}${pidQuery}`,
-    );
-    twSyncStatus.value = data;
-    stopTwSyncPoll();
-    twPollTimer = setInterval(() => {
-      void pollTwSyncStatus(true);
-    }, 1000);
-  } catch (err: unknown) {
-    const e = err as { response?: { data?: { detail?: string } } };
-    snackbar.error(e?.response?.data?.detail || "繁體中文名稱同步失敗");
-    syncingTwNames.value = false;
   }
 }
 const lastResult = ref<{
@@ -404,17 +256,6 @@ async function handleClearMissing() {
 
 onMounted(() => {
   void bootstrap();
-  void pollTwSyncStatus(false).then(() => {
-    if (twSyncStatus.value?.running && !twPollTimer) {
-      twPollTimer = setInterval(() => {
-        void pollTwSyncStatus(true);
-      }, 1000);
-    }
-  });
-});
-
-onUnmounted(() => {
-  stopTwSyncPoll();
 });
 </script>
 
@@ -515,88 +356,6 @@ onUnmounted(() => {
         <RIcon name="mdi-folder-plus-outline" />
         {{ initializingPlatforms ? "建立中..." : "一鍵建立所有空白資料夾平台" }}
       </RButton>
-      <select
-        v-model="twSyncPlatformId"
-        class="r-minerva-sync__select"
-        style="width: auto; max-width: 220px"
-        :disabled="syncingTwNames"
-      >
-        <option value="all">全部平台（逐一檢查 CSV）</option>
-        <option v-for="p in rommPlatforms" :key="p.id" :value="p.id">
-          單一平台：{{ p.display_name || p.name }}
-        </option>
-      </select>
-      <RButton
-        variant="tonal"
-        size="sm"
-        :disabled="syncingTwNames"
-        @click="handleSyncTwNames(false)"
-      >
-        <RIcon name="mdi-translate" />
-        {{ syncingTwNames ? "強制檢查各平台 CSV 中..." : "一鍵強制檢查並更新中文" }}
-      </RButton>
-    </div>
-
-    <div
-      v-if="twSyncStatus && (twSyncStatus.phase !== 'idle' || twSourceDateText)"
-      class="r-minerva-sync__progress"
-    >
-      <div class="r-minerva-sync__progress-head">
-        <span>{{ twSyncText || `已記錄對照庫（${twSyncStatus.dictionary_entries.toLocaleString()} 筆）` }}</span>
-        <span v-if="twSyncStatus.phase !== 'idle'">{{ twSyncPct }}%</span>
-      </div>
-      <div v-if="twSourceDateText" class="r-minerva-sync__progress-meta">
-        來源最後異動日期：{{ twSourceDateText }}
-      </div>
-      <div
-        v-if="twSyncStatus.updated_sources?.length"
-        class="r-minerva-sync__progress-meta"
-      >
-        本次異動來源檔案：{{ twSyncStatus.updated_sources.join("、") }}
-      </div>
-      <div
-        v-if="twSyncStatus.diff_entries?.length"
-        class="r-minerva-sync__diff-box"
-      >
-        <div class="r-minerva-sync__progress-meta">
-          詞庫異動明細（修改 {{ twSyncStatus.diff_updated || 0 }} 筆、新增 {{ twSyncStatus.diff_added || 0 }} 筆，顯示前 {{ twSyncStatus.diff_entries.length }} 筆）：
-        </div>
-        <ul class="r-minerva-sync__diff-list">
-          <li v-for="(d, i) in twSyncStatus.diff_entries" :key="i">
-            <code>{{ d.source }}</code> · {{ d.key }}：
-            <template v-if="d.type === 'updated'">
-              <span class="r-minerva-sync__diff-old">{{ d.old }}</span> →
-              <span class="r-minerva-sync__diff-new">{{ d.new }}</span>
-            </template>
-            <template v-else>
-              <span class="r-minerva-sync__diff-new">新增「{{ d.new }}」</span>
-            </template>
-          </li>
-        </ul>
-      </div>
-      <div
-        v-if="twSyncStatus.updated_roms?.length"
-        class="r-minerva-sync__diff-box"
-      >
-        <div class="r-minerva-sync__progress-meta">
-          遊戲庫實際更新（前 {{ twSyncStatus.updated_roms.length }} 款）：
-        </div>
-        <ul class="r-minerva-sync__diff-list">
-          <li v-for="(r, i) in twSyncStatus.updated_roms" :key="i">
-            {{ r.name }} → <span class="r-minerva-sync__diff-new">{{ r.zh }}</span>
-          </li>
-        </ul>
-      </div>
-      <div v-if="twSyncStatus.phase !== 'idle'" class="r-minerva-sync__progress-track">
-        <div
-          class="r-minerva-sync__progress-bar"
-          :class="{
-            'r-minerva-sync__progress-bar--error': twSyncStatus.phase === 'error',
-            'r-minerva-sync__progress-bar--done': twSyncStatus.phase === 'done',
-          }"
-          :style="{ width: `${twSyncPct}%` }"
-        />
-      </div>
     </div>
 
     <div class="r-minerva-sync__form">

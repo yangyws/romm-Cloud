@@ -3069,3 +3069,39 @@ async def cancel_task(gid: str) -> bool:
         except Exception as exc:
             log.warning(f"Minerva: promote after cancel failed: {exc}")
     return True
+
+
+async def clear_finished_tasks(scope: str = "completed") -> int:
+    """Remove finished download task records (completed, error, or both) from history."""
+    if scope == "error":
+        target_statuses = ("error",)
+    elif scope == "finished":
+        target_statuses = ("completed", "error")
+    else:
+        target_statuses = ("completed",)
+
+    placeholders = ",".join("?" for _ in target_statuses)
+    with _get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT gid FROM download_tasks WHERE status IN ({placeholders})",
+            target_statuses,
+        ).fetchall()
+
+    gids = [str(r["gid"]) for r in rows if r["gid"]]
+    for gid in gids:
+        if not gid.startswith("queued-"):
+            try:
+                await aria2_client.remove_download_result(gid)
+            except Aria2Error:
+                pass
+
+    if not gids:
+        return 0
+
+    with _get_conn() as conn:
+        cur = conn.execute(
+            f"DELETE FROM download_tasks WHERE status IN ({placeholders})",
+            target_statuses,
+        )
+        conn.commit()
+        return int(cur.rowcount or len(gids))

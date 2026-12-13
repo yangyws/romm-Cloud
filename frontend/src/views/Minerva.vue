@@ -28,10 +28,17 @@ const snackbar = useSnackbar();
 const tasks = ref<MinervaTask[]>([]);
 const aria2Connected = ref(true);
 const busyGid = ref<string>("");
+const clearingFinished = ref(false);
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
 const hasActiveTasks = computed(() =>
   tasks.value.some((t) => t.status === "downloading" || t.status === "paused"),
+);
+const completedCount = computed(
+  () => tasks.value.filter((t) => t.status === "completed").length,
+);
+const errorCount = computed(
+  () => tasks.value.filter((t) => t.status === "error").length,
 );
 
 function formatEta(seconds: number | null): string {
@@ -107,6 +114,23 @@ async function handleCancel(gid: string) {
   }
 }
 
+async function handleClearFinished(scope: "completed" | "error" | "finished") {
+  clearingFinished.value = true;
+  try {
+    const { data } = await api.delete<{ removed: number }>(
+      `/minerva/tasks/clear-finished?scope=${scope}`,
+    );
+    await loadTasks();
+    const label =
+      scope === "error" ? "失敗任務" : scope === "finished" ? "已結束任務" : "已入庫任務";
+    snackbar.success(`已清除 ${data.removed} 筆${label}`);
+  } catch {
+    snackbar.error("清除任務失敗");
+  } finally {
+    clearingFinished.value = false;
+  }
+}
+
 onMounted(async () => {
   await loadTasks();
   pollTimer = setInterval(() => {
@@ -137,6 +161,26 @@ onUnmounted(() => {
         <RChip :color="aria2Connected ? 'success' : 'warning'" size="sm">
           {{ aria2Connected ? "Aria2 引擎連線中" : "Aria2 待機中（有任務時啟動）" }}
         </RChip>
+        <RButton
+          v-if="completedCount > 0"
+          variant="tonal"
+          size="sm"
+          :disabled="clearingFinished"
+          @click="handleClearFinished('completed')"
+        >
+          <RIcon name="mdi-broom" />
+          清除已入庫 ({{ completedCount }})
+        </RButton>
+        <RButton
+          v-if="errorCount > 0"
+          variant="tonal"
+          size="sm"
+          :disabled="clearingFinished"
+          @click="handleClearFinished('error')"
+        >
+          <RIcon name="mdi-delete-sweep-outline" />
+          清除失敗 ({{ errorCount }})
+        </RButton>
         <RButton variant="text" size="sm" @click="loadTasks">
           <RIcon name="mdi-refresh" />
           重新整理
