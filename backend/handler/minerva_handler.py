@@ -1524,6 +1524,7 @@ def batch_rename_roms_zh(
     platform_id: int | None = None,
     aliases: dict[str, list[str]] | None = None,
     preserve_original: bool = True,
+    progress_cb: Any = None,
 ) -> dict[str, Any]:
     """Batch-update Rom localized/cross-region aliases (and optionally Rom.name)."""
     from sqlalchemy import select
@@ -1551,7 +1552,12 @@ def batch_rename_roms_zh(
         if platform_id is not None:
             stmt = stmt.where(Rom.platform_id == platform_id)
         roms = session.scalars(stmt).all()
-        for rom in roms:
+        total_roms = len(roms)
+        if progress_cb is not None:
+            progress_cb(0, total_roms, 0)
+        for idx_rom, rom in enumerate(roms, start=1):
+            if progress_cb is not None and (idx_rom % 50 == 0 or idx_rom == total_roms):
+                progress_cb(idx_rom, total_roms, updated)
             stem = Path(rom.fs_name).stem if rom.fs_name else ""
             no_tags = (rom.fs_name_no_tags or "").strip()
             candidates = [rom.fs_name or "", stem, no_tags]
@@ -2416,6 +2422,110 @@ async def _ensure_tw_mapping_cache(
             encoding="utf-8",
         )
     return mapping, cross_aliases
+
+
+_zh_sync_state: dict[str, Any] = {
+    "running": False,
+    "phase": "idle",
+    "current": 0,
+    "total": 0,
+    "updated": 0,
+    "skipped": 0,
+    "dictionary_entries": 0,
+    "error": "",
+}
+_zh_sync_task: asyncio.Task[None] | None = None
+
+
+def get_sync_tw_names_status() -> dict[str, Any]:
+    return dict(_zh_sync_state)
+
+
+async def _run_sync_tw_names_job(
+    platform_id: int | None = None,
+    overwrite_name: bool = False,
+    force_refresh: bool = False,
+) -> None:
+    try:
+        _zh_sync_state.update(
+            {
+                "running": True,
+                "phase": "fetching_dict",
+                "current": 0,
+                "total": 0,
+                "updated": 0,
+                "skipped": 0,
+                "dictionary_entries": 0,
+                "error": "",
+            }
+        )
+        tw_map, cross_aliases = await _ensure_tw_mapping_cache(force_refresh=force_refresh)
+        _zh_sync_state["dictionary_entries"] = len(tw_map)
+        _zh_sync_state["phase"] = "matching"
+
+        def _on_progress(cur: int, tot: int, upd: int) -> None:
+            _zh_sync_state["current"] = cur
+            _zh_sync_state["total"] = tot
+            _zh_sync_state["updated"] = upd
+
+        res = await asyncio.to_thread(
+            batch_rename_roms_zh,
+            tw_map,
+            platform_id,
+            cross_aliases,
+            not overwrite_name,
+            _on_progress,
+        )
+        _zh_sync_state.update(
+            {
+                "running": False,
+                "phase": "done",
+                "current": _zh_sync_state.get("total", 0),
+                "updated": res.get("updated", 0),
+                "skipped": res.get("skipped", 0),
+                "dictionary_entries": len(tw_map),
+                "error": "",
+            }
+        )
+    except Exception as exc:
+        log.error(f"Minerva: zh-TW background sync failed: {exc}")
+        _zh_sync_state.update(
+            {
+                "running": False,
+                "phase": "error",
+                "error": str(exc),
+            }
+        )
+
+
+async def start_sync_tw_names(
+    platform_id: int | None = None,
+    overwrite_name: bool = False,
+    force_refresh: bool = False,
+) -> dict[str, Any]:
+    """Start background zh-TW + cross-region alias sync if not already running."""
+    global _zh_sync_task
+    if _zh_sync_task is not None and not _zh_sync_task.done():
+        return get_sync_tw_names_status()
+    _zh_sync_state.update(
+        {
+            "running": True,
+            "phase": "fetching_dict",
+            "current": 0,
+            "total": 0,
+            "updated": 0,
+            "skipped": 0,
+            "error": "",
+        }
+    )
+    _zh_sync_task = asyncio.create_task(
+        _run_sync_tw_names_job(
+            platform_id=platform_id,
+            overwrite_name=overwrite_name,
+            force_refresh=force_refresh,
+        )
+    )
+    return get_sync_tw_names_status()
 
 
 async def sync_tw_names_from_open_source(

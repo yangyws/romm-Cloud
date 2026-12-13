@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useSnackbar } from "@/composables/useSnackbar";
 import { RButton, RIcon } from "@/lib";
 import api from "@/services/api";
@@ -53,7 +53,44 @@ const syncing = ref(false);
 const clearing = ref(false);
 const initializingPlatforms = ref(false);
 const syncingTwNames = ref(false);
+const twSyncStatus = ref<{
+  running: boolean;
+  phase: string;
+  current: number;
+  total: number;
+  updated: number;
+  skipped: number;
+  dictionary_entries: number;
+  error: string;
+} | null>(null);
+let twPollTimer: ReturnType<typeof setInterval> | null = null;
 const savingCloudConfig = ref(false);
+
+const twSyncPct = computed(() => {
+  const s = twSyncStatus.value;
+  if (!s) return 0;
+  if (s.phase === "done") return 100;
+  if (s.phase === "fetching_dict" || !s.total) return 10;
+  return Math.min(99, Math.round((s.current / s.total) * 100));
+});
+
+const twSyncText = computed(() => {
+  const s = twSyncStatus.value;
+  if (!s) return "";
+  if (s.phase === "fetching_dict") {
+    return "正在下載／載入繁體中文對照庫（yingw/rom-name-cn + GameTDB）...";
+  }
+  if (s.phase === "matching") {
+    return `正在寫入遊戲中文別名：${s.current.toLocaleString()} / ${s.total.toLocaleString()}（已更新 ${s.updated.toLocaleString()} 款，對照庫 ${s.dictionary_entries.toLocaleString()} 筆）`;
+  }
+  if (s.phase === "done") {
+    return `繁體中文同步完成：已更新 ${s.updated.toLocaleString()} 款遊戲（略過 ${s.skipped.toLocaleString()} 款，對照庫 ${s.dictionary_entries.toLocaleString()} 筆）`;
+  }
+  if (s.phase === "error") {
+    return `同步失敗：${s.error}`;
+  }
+  return "";
+});
 const showAdvancedRules = ref(false);
 const cloudEnabled = ref(false);
 const cloudConfig = ref({
@@ -88,21 +125,65 @@ async function handleInitEmptyPlatforms() {
   }
 }
 
+function stopTwSyncPoll() {
+  if (twPollTimer) {
+    clearInterval(twPollTimer);
+    twPollTimer = null;
+  }
+}
+
+async function pollTwSyncStatus(notifyOnFinish = true) {
+  try {
+    const { data } = await api.get<{
+      running: boolean;
+      phase: string;
+      current: number;
+      total: number;
+      updated: number;
+      skipped: number;
+      dictionary_entries: number;
+      error: string;
+    }>("/minerva/library/sync-tw-names/status");
+    if (data.phase !== "idle" || data.running) {
+      twSyncStatus.value = data;
+    }
+    syncingTwNames.value = Boolean(data.running);
+    if (!data.running) {
+      stopTwSyncPoll();
+      if (notifyOnFinish && data.phase === "done") {
+        snackbar.success(
+          `繁體中文名稱同步完成：更新 ${data.updated} 款遊戲（對照庫 ${data.dictionary_entries} 筆）`,
+        );
+      } else if (notifyOnFinish && data.phase === "error") {
+        snackbar.error(data.error || "繁體中文名稱同步失敗");
+      }
+    }
+  } catch {
+    // ignore transient poll errors
+  }
+}
+
 async function handleSyncTwNames() {
   syncingTwNames.value = true;
   try {
     const { data } = await api.post<{
+      running: boolean;
+      phase: string;
+      current: number;
+      total: number;
       updated: number;
       skipped: number;
-      dictionary_entries?: number;
-    }>("/minerva/library/sync-tw-names", null, { timeout: 120000 });
-    snackbar.success(
-      `繁體中文名稱同步完成：更新 ${data.updated} 款遊戲（對照庫 ${data.dictionary_entries ?? 0} 筆）`,
-    );
+      dictionary_entries: number;
+      error: string;
+    }>("/minerva/library/sync-tw-names");
+    twSyncStatus.value = data;
+    stopTwSyncPoll();
+    twPollTimer = setInterval(() => {
+      void pollTwSyncStatus(true);
+    }, 1000);
   } catch (err: unknown) {
     const e = err as { response?: { data?: { detail?: string } } };
     snackbar.error(e?.response?.data?.detail || "繁體中文名稱同步失敗");
-  } finally {
     syncingTwNames.value = false;
   }
 }
@@ -276,6 +357,17 @@ async function handleClearMissing() {
 
 onMounted(() => {
   void bootstrap();
+  void pollTwSyncStatus(false).then(() => {
+    if (twSyncStatus.value?.running && !twPollTimer) {
+      twPollTimer = setInterval(() => {
+        void pollTwSyncStatus(true);
+      }, 1000);
+    }
+  });
+});
+
+onUnmounted(() => {
+  stopTwSyncPoll();
 });
 </script>
 
@@ -385,6 +477,26 @@ onMounted(() => {
         <RIcon name="mdi-translate" />
         {{ syncingTwNames ? "同步繁體中文名稱中..." : "一鍵補齊所有現有遊戲中文名稱" }}
       </RButton>
+    </div>
+
+    <div
+      v-if="twSyncStatus && twSyncStatus.phase !== 'idle'"
+      class="r-minerva-sync__progress"
+    >
+      <div class="r-minerva-sync__progress-head">
+        <span>{{ twSyncText }}</span>
+        <span>{{ twSyncPct }}%</span>
+      </div>
+      <div class="r-minerva-sync__progress-track">
+        <div
+          class="r-minerva-sync__progress-bar"
+          :class="{
+            'r-minerva-sync__progress-bar--error': twSyncStatus.phase === 'error',
+            'r-minerva-sync__progress-bar--done': twSyncStatus.phase === 'done',
+          }"
+          :style="{ width: `${twSyncPct}%` }"
+        />
+      </div>
     </div>
 
     <div class="r-minerva-sync__form">
@@ -550,5 +662,44 @@ onMounted(() => {
   background: rgba(56, 211, 153, 0.12);
   border: 1px solid rgba(56, 211, 153, 0.3);
   font-size: 0.88rem;
+}
+
+.r-minerva-sync__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.r-minerva-sync__progress-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.85rem;
+}
+
+.r-minerva-sync__progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.r-minerva-sync__progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: #38bdf8;
+  transition: width 0.25s ease;
+}
+
+.r-minerva-sync__progress-bar--done {
+  background: #38d399;
+}
+
+.r-minerva-sync__progress-bar--error {
+  background: #f87171;
 }
 </style>

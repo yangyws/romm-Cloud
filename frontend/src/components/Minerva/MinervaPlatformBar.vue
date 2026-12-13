@@ -730,19 +730,8 @@ onUnmounted(() => {
       <div class="r-minerva-bar__covers-top">
         <span class="r-minerva-bar__covers-text">
           封面快取進度：<strong>{{ coverStatus.done }} / {{ coverStatus.total }}</strong>
-          （有圖 {{ coverStatus.ready }} · 無圖 {{ coverStatus.miss }}）
-          <template v-if="coverStatus.running">
-            · 背景抓取中<template v-if="coverRatePerSec > 0">
-              · {{ coverRatePerSec }} 張/秒 · 剩餘
-              {{
-                formatEta(
-                  Math.ceil(
-                    (coverStatus.total - coverStatus.done) / coverRatePerSec,
-                  ),
-                )
-              }}</template
-            ><template v-else> · 計算速度中...</template>
-          </template>
+          （已抓到 {{ coverStatus.ready }} · 查無封面 {{ coverStatus.miss }}<template v-if="coverStatus.done < coverStatus.total"> · 剩餘 {{ coverStatus.total - coverStatus.done }}</template>）
+          <template v-if="coverStatus.running"> · 背景抓取中…</template>
         </span>
         <RButton
           v-if="!coverStatus.running && coverStatus.done < coverStatus.total"
