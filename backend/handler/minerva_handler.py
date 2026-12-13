@@ -20,7 +20,7 @@ import httpx2
 
 from adapters.services.aria2 import Aria2Error, aria2_client
 from config import LIBRARY_BASE_PATH, RESOURCES_BASE_PATH
-from handler import cloud_archive
+from handler import cloud_archive_minerva
 from logger.logger import log
 
 ARIA2_STATUS_KEYS = [
@@ -443,18 +443,18 @@ async def fetch_torrent_url(url: str) -> dict[str, Any]:
 
 def get_cloud_config() -> dict[str, Any]:
     with _get_conn() as conn:
-        return cloud_archive.load_cloud_config(conn).to_dict()
+        return cloud_archive_minerva.load_cloud_config(conn).to_dict()
 
 
 def update_cloud_config(payload: dict[str, Any]) -> dict[str, Any]:
     with _get_conn() as conn:
-        cfg = cloud_archive.save_cloud_config(conn, payload)
+        cfg = cloud_archive_minerva.save_cloud_config(conn, payload)
         return cfg.to_dict()
 
 
-def _require_cloud_config() -> cloud_archive.CloudSourceConfig:
+def _require_cloud_config() -> cloud_archive_minerva.CloudSourceConfig:
     with _get_conn() as conn:
-        cfg = cloud_archive.load_cloud_config(conn)
+        cfg = cloud_archive_minerva.load_cloud_config(conn)
     if not cfg.enabled:
         raise ValueError("尚未設定雲端清單網址，請先在設定中輸入雲端清單來源網址以啟用此功能")
     return cfg
@@ -485,7 +485,7 @@ async def fetch_online_catalog(force_refresh: bool = False) -> list[dict[str, An
             return [dict(r) for r in rows]
 
     now = int(time.time())
-    entries = await cloud_archive.fetch_catalog_groups(cfg, now)
+    entries = await cloud_archive_minerva.fetch_catalog_groups(cfg, now)
 
     if entries:
         with _get_conn() as conn:
@@ -515,7 +515,7 @@ async def sync_online_platform(path: str, name: str = "") -> dict[str, Any]:
     if not clean_path.startswith("/"):
         raise ValueError("Invalid Cloud Catalog path")
 
-    matches = await cloud_archive.fetch_platform_rom_entries(cfg, clean_path)
+    matches = await cloud_archive_minerva.fetch_platform_rom_entries(cfg, clean_path)
     if not matches:
         raise ValueError("No ROM entries found on Cloud Catalog platform page")
 
@@ -1053,7 +1053,7 @@ async def start_download(
     info_hash = ""
     if source_type == "online":
         cfg = _require_cloud_config()
-        rom_meta = await cloud_archive.resolve_rom_download_meta(cfg, file_index)
+        rom_meta = await cloud_archive_minerva.resolve_rom_download_meta(cfg, file_index)
         magnet = (rom_meta.get("magnet") or "").strip()
         if not magnet.startswith("magnet:?"):
             raise ValueError("Minerva Archive did not return a valid magnet link")
