@@ -351,11 +351,13 @@ async def sync_tw_names(
     platform_id: int | None = None,
     overwrite_name: bool = False,
     force_refresh: bool = False,
+    check_update: bool = True,
 ):
     return await minerva_handler.start_sync_tw_names(
         platform_id=platform_id,
         overwrite_name=overwrite_name,
         force_refresh=force_refresh,
+        check_update=check_update,
     )
 
 

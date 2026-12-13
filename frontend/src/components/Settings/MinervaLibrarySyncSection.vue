@@ -53,6 +53,14 @@ const syncing = ref(false);
 const clearing = ref(false);
 const initializingPlatforms = ref(false);
 const syncingTwNames = ref(false);
+const twSyncPlatformId = ref<number | "all">("all");
+interface TwDiffEntry {
+  source: string;
+  key: string;
+  old: string;
+  new: string;
+  type: "added" | "updated";
+}
 const twSyncStatus = ref<{
   running: boolean;
   phase: string;
@@ -61,10 +69,26 @@ const twSyncStatus = ref<{
   updated: number;
   skipped: number;
   dictionary_entries: number;
+  source_pushed_at?: string;
+  fetched_at?: number;
+  source_updated?: boolean;
+  platform_label?: string;
+  checked_sources?: string[];
+  updated_sources?: string[];
+  diff_added?: number;
+  diff_updated?: number;
+  diff_entries?: TwDiffEntry[];
+  updated_roms?: Array<{ name: string; zh: string }>;
   error: string;
 } | null>(null);
 let twPollTimer: ReturnType<typeof setInterval> | null = null;
 const savingCloudConfig = ref(false);
+
+const twSourceDateText = computed(() => {
+  const s = twSyncStatus.value?.source_pushed_at;
+  if (!s) return "";
+  return s.replace("T", " ").replace("Z", " UTC");
+});
 
 const twSyncPct = computed(() => {
   const s = twSyncStatus.value;
@@ -78,13 +102,19 @@ const twSyncText = computed(() => {
   const s = twSyncStatus.value;
   if (!s) return "";
   if (s.phase === "fetching_dict") {
-    return "正在下載／載入繁體中文對照庫（yingw/rom-name-cn + GameTDB）...";
+    return "正在逐一比對各平台 CSV 雜湊 (SHA) 與來源異動...";
   }
   if (s.phase === "matching") {
     return `正在寫入遊戲中文別名：${s.current.toLocaleString()} / ${s.total.toLocaleString()}（已更新 ${s.updated.toLocaleString()} 款，對照庫 ${s.dictionary_entries.toLocaleString()} 筆）`;
   }
   if (s.phase === "done") {
-    return `繁體中文同步完成：已更新 ${s.updated.toLocaleString()} 款遊戲（略過 ${s.skipped.toLocaleString()} 款，對照庫 ${s.dictionary_entries.toLocaleString()} 筆）`;
+    const scope = s.platform_label ? `[${s.platform_label}] ` : "";
+    const checkedN = s.checked_sources?.length || 0;
+    const updN = s.updated_sources?.length || 0;
+    const srcTag = s.source_updated
+      ? `偵測到 ${updN}/${checkedN} 個來源 CSV 有更新`
+      : `已檢查 ${checkedN} 個來源 CSV，皆未異動`;
+    return `${scope}${srcTag}；遊戲更新 ${s.updated.toLocaleString()} 款（略過 ${s.skipped.toLocaleString()} 款，對照庫 ${s.dictionary_entries.toLocaleString()} 筆）`;
   }
   if (s.phase === "error") {
     return `同步失敗：${s.error}`;
@@ -142,9 +172,12 @@ async function pollTwSyncStatus(notifyOnFinish = true) {
       updated: number;
       skipped: number;
       dictionary_entries: number;
+      source_pushed_at?: string;
+      fetched_at?: number;
+      source_updated?: boolean;
       error: string;
     }>("/minerva/library/sync-tw-names/status");
-    if (data.phase !== "idle" || data.running) {
+    if (data.phase !== "idle" || data.running || data.source_pushed_at) {
       twSyncStatus.value = data;
     }
     syncingTwNames.value = Boolean(data.running);
@@ -163,9 +196,11 @@ async function pollTwSyncStatus(notifyOnFinish = true) {
   }
 }
 
-async function handleSyncTwNames() {
+async function handleSyncTwNames(forceRefresh = false) {
   syncingTwNames.value = true;
   try {
+    const pidQuery =
+      twSyncPlatformId.value !== "all" ? `&platform_id=${twSyncPlatformId.value}` : "";
     const { data } = await api.post<{
       running: boolean;
       phase: string;
@@ -174,8 +209,20 @@ async function handleSyncTwNames() {
       updated: number;
       skipped: number;
       dictionary_entries: number;
+      source_pushed_at?: string;
+      fetched_at?: number;
+      source_updated?: boolean;
+      platform_label?: string;
+      checked_sources?: string[];
+      updated_sources?: string[];
+      diff_added?: number;
+      diff_updated?: number;
+      diff_entries?: TwDiffEntry[];
+      updated_roms?: Array<{ name: string; zh: string }>;
       error: string;
-    }>("/minerva/library/sync-tw-names");
+    }>(
+      `/minerva/library/sync-tw-names?check_update=true&force_refresh=${forceRefresh ? "true" : "false"}${pidQuery}`,
+    );
     twSyncStatus.value = data;
     stopTwSyncPoll();
     twPollTimer = setInterval(() => {
@@ -468,26 +515,79 @@ onUnmounted(() => {
         <RIcon name="mdi-folder-plus-outline" />
         {{ initializingPlatforms ? "建立中..." : "一鍵建立所有空白資料夾平台" }}
       </RButton>
+      <select
+        v-model="twSyncPlatformId"
+        class="r-minerva-sync__select"
+        style="width: auto; max-width: 220px"
+        :disabled="syncingTwNames"
+      >
+        <option value="all">全部平台（逐一檢查 CSV）</option>
+        <option v-for="p in rommPlatforms" :key="p.id" :value="p.id">
+          單一平台：{{ p.display_name || p.name }}
+        </option>
+      </select>
       <RButton
         variant="tonal"
         size="sm"
         :disabled="syncingTwNames"
-        @click="handleSyncTwNames"
+        @click="handleSyncTwNames(false)"
       >
         <RIcon name="mdi-translate" />
-        {{ syncingTwNames ? "同步繁體中文名稱中..." : "一鍵補齊所有現有遊戲中文名稱" }}
+        {{ syncingTwNames ? "強制檢查各平台 CSV 中..." : "一鍵強制檢查並更新中文" }}
       </RButton>
     </div>
 
     <div
-      v-if="twSyncStatus && twSyncStatus.phase !== 'idle'"
+      v-if="twSyncStatus && (twSyncStatus.phase !== 'idle' || twSourceDateText)"
       class="r-minerva-sync__progress"
     >
       <div class="r-minerva-sync__progress-head">
-        <span>{{ twSyncText }}</span>
-        <span>{{ twSyncPct }}%</span>
+        <span>{{ twSyncText || `已記錄對照庫（${twSyncStatus.dictionary_entries.toLocaleString()} 筆）` }}</span>
+        <span v-if="twSyncStatus.phase !== 'idle'">{{ twSyncPct }}%</span>
       </div>
-      <div class="r-minerva-sync__progress-track">
+      <div v-if="twSourceDateText" class="r-minerva-sync__progress-meta">
+        來源最後異動日期：{{ twSourceDateText }}
+      </div>
+      <div
+        v-if="twSyncStatus.updated_sources?.length"
+        class="r-minerva-sync__progress-meta"
+      >
+        本次異動來源檔案：{{ twSyncStatus.updated_sources.join("、") }}
+      </div>
+      <div
+        v-if="twSyncStatus.diff_entries?.length"
+        class="r-minerva-sync__diff-box"
+      >
+        <div class="r-minerva-sync__progress-meta">
+          詞庫異動明細（修改 {{ twSyncStatus.diff_updated || 0 }} 筆、新增 {{ twSyncStatus.diff_added || 0 }} 筆，顯示前 {{ twSyncStatus.diff_entries.length }} 筆）：
+        </div>
+        <ul class="r-minerva-sync__diff-list">
+          <li v-for="(d, i) in twSyncStatus.diff_entries" :key="i">
+            <code>{{ d.source }}</code> · {{ d.key }}：
+            <template v-if="d.type === 'updated'">
+              <span class="r-minerva-sync__diff-old">{{ d.old }}</span> →
+              <span class="r-minerva-sync__diff-new">{{ d.new }}</span>
+            </template>
+            <template v-else>
+              <span class="r-minerva-sync__diff-new">新增「{{ d.new }}」</span>
+            </template>
+          </li>
+        </ul>
+      </div>
+      <div
+        v-if="twSyncStatus.updated_roms?.length"
+        class="r-minerva-sync__diff-box"
+      >
+        <div class="r-minerva-sync__progress-meta">
+          遊戲庫實際更新（前 {{ twSyncStatus.updated_roms.length }} 款）：
+        </div>
+        <ul class="r-minerva-sync__diff-list">
+          <li v-for="(r, i) in twSyncStatus.updated_roms" :key="i">
+            {{ r.name }} → <span class="r-minerva-sync__diff-new">{{ r.zh }}</span>
+          </li>
+        </ul>
+      </div>
+      <div v-if="twSyncStatus.phase !== 'idle'" class="r-minerva-sync__progress-track">
         <div
           class="r-minerva-sync__progress-bar"
           :class="{
@@ -681,6 +781,11 @@ onUnmounted(() => {
   font-size: 0.85rem;
 }
 
+.r-minerva-sync__progress-meta {
+  font-size: 0.78rem;
+  opacity: 0.72;
+}
+
 .r-minerva-sync__progress-track {
   height: 6px;
   border-radius: 999px;
@@ -701,5 +806,28 @@ onUnmounted(() => {
 
 .r-minerva-sync__progress-bar--error {
   background: #f87171;
+}
+
+.r-minerva-sync__diff-box {
+  margin-top: 4px;
+}
+
+.r-minerva-sync__diff-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  max-height: 160px;
+  overflow-y: auto;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.r-minerva-sync__diff-old {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+.r-minerva-sync__diff-new {
+  color: #34d399;
+  font-weight: 600;
 }
 </style>

@@ -1488,7 +1488,7 @@ async def sync_catalog_to_library(
         conn.commit()
 
     try:
-        tw_map, cross_aliases = await _ensure_tw_mapping_cache()
+        tw_map, cross_aliases = await _ensure_tw_mapping_cache(platform_id=platform.id)
         if tw_map or cross_aliases:
             batch_rename_roms_zh(
                 tw_map,
@@ -1545,6 +1545,7 @@ def batch_rename_roms_zh(
     lower_aliases = {k.lower(): v for k, v in norm_aliases.items()}
     updated = 0
     skipped = 0
+    updated_roms: list[dict[str, str]] = []
     platform_group_pairs: dict[int, list[tuple[int, str]]] = {}
 
     with sync_session.begin() as session:
@@ -1623,6 +1624,13 @@ def batch_rename_roms_zh(
                 rom.manual_metadata = manual
                 rom.search_titles = rom_search_titles(rom)
                 updated += 1
+                if len(updated_roms) < 30 and new_name:
+                    updated_roms.append(
+                        {
+                            "name": str(rom.name or rom.fs_name or ""),
+                            "zh": new_name,
+                        }
+                    )
             else:
                 skipped += 1
 
@@ -1647,7 +1655,7 @@ def batch_rename_roms_zh(
         if updated > 0:
             session.info[FILTER_VALUES_BUMP_KEY] = True
 
-    return {"updated": updated, "skipped": skipped}
+    return {"updated": updated, "skipped": skipped, "updated_roms": updated_roms}
 
 
 def clear_missing_library_roms(platform_id: int, path: str = "") -> int:
@@ -2265,23 +2273,375 @@ def _to_tw_text(text: str, converter: Any | None) -> str:
         return text
 
 
-async def _ensure_tw_mapping_cache(
-    force_refresh: bool = False,
+_ALL_GAMETDB_URLS = [
+    "https://www.gametdb.com/wiitdb.zip",
+    "https://www.gametdb.com/dstdb.zip",
+    "https://www.gametdb.com/3dstdb.zip",
+    "https://www.gametdb.com/switchtdb.zip",
+    "https://www.gametdb.com/wiiutdb.zip",
+]
+
+_PLATFORM_ZH_SOURCES: dict[str, tuple[list[str], list[str]]] = {
+    "arcade": (
+        ["Arcade - CPS1.csv", "Arcade - CPS2.csv", "Arcade - CPS3.csv", "Arcade - NEOGEO.csv"],
+        [],
+    ),
+    "fbneo": (
+        ["Arcade - CPS1.csv", "Arcade - CPS2.csv", "Arcade - CPS3.csv", "Arcade - NEOGEO.csv"],
+        [],
+    ),
+    "fba": (
+        ["Arcade - CPS1.csv", "Arcade - CPS2.csv", "Arcade - CPS3.csv", "Arcade - NEOGEO.csv"],
+        [],
+    ),
+    "mame": (
+        ["Arcade - CPS1.csv", "Arcade - CPS2.csv", "Arcade - CPS3.csv", "Arcade - NEOGEO.csv"],
+        [],
+    ),
+    "igs": (
+        ["Arcade - CPS1.csv", "Arcade - CPS2.csv", "Arcade - CPS3.csv", "Arcade - NEOGEO.csv"],
+        [],
+    ),
+    "pgm": (
+        ["Arcade - CPS1.csv", "Arcade - CPS2.csv", "Arcade - CPS3.csv", "Arcade - NEOGEO.csv"],
+        [],
+    ),
+    "cps1": (["Arcade - CPS1.csv"], []),
+    "cps2": (["Arcade - CPS2.csv"], []),
+    "cps3": (["Arcade - CPS3.csv"], []),
+    "neogeo": (["Arcade - NEOGEO.csv"], []),
+    "neo-geo": (["Arcade - NEOGEO.csv"], []),
+    "3ds": (
+        ["Nintendo - Nintendo 3DS.csv", "Nintendo - New Nintendo 3DS.csv"],
+        ["https://www.gametdb.com/3dstdb.zip"],
+    ),
+    "n3ds": (
+        ["Nintendo - Nintendo 3DS.csv", "Nintendo - New Nintendo 3DS.csv"],
+        ["https://www.gametdb.com/3dstdb.zip"],
+    ),
+    "new-nintendo-3ds": (
+        ["Nintendo - New Nintendo 3DS.csv", "Nintendo - Nintendo 3DS.csv"],
+        ["https://www.gametdb.com/3dstdb.zip"],
+    ),
+    "nds": (["Nintendo - Nintendo DS.csv"], ["https://www.gametdb.com/dstdb.zip"]),
+    "nintendo-ds": (["Nintendo - Nintendo DS.csv"], ["https://www.gametdb.com/dstdb.zip"]),
+    "dsi": (["Nintendo - Nintendo DS.csv"], ["https://www.gametdb.com/dstdb.zip"]),
+    "wii": (["Nintendo - Wii.csv"], ["https://www.gametdb.com/wiitdb.zip"]),
+    "wiiu": (["Nintendo - Wii U.csv"], ["https://www.gametdb.com/wiiutdb.zip"]),
+    "wii-u": (["Nintendo - Wii U.csv"], ["https://www.gametdb.com/wiiutdb.zip"]),
+    "switch": ([], ["https://www.gametdb.com/switchtdb.zip"]),
+    "ns": ([], ["https://www.gametdb.com/switchtdb.zip"]),
+    "tg16": (
+        [
+            "NEC - PC Engine - TurboGrafx-16.csv",
+            "NEC - PC Engine CD & TurboGrafx CD.csv",
+            "NEC - PC Engine SuperGrafx.csv",
+        ],
+        [],
+    ),
+    "pc-engine": (
+        [
+            "NEC - PC Engine - TurboGrafx-16.csv",
+            "NEC - PC Engine CD & TurboGrafx CD.csv",
+            "NEC - PC Engine SuperGrafx.csv",
+        ],
+        [],
+    ),
+    "pce": (
+        [
+            "NEC - PC Engine - TurboGrafx-16.csv",
+            "NEC - PC Engine CD & TurboGrafx CD.csv",
+            "NEC - PC Engine SuperGrafx.csv",
+        ],
+        [],
+    ),
+    "turbografx-16": (["NEC - PC Engine - TurboGrafx-16.csv"], []),
+    "turbografx-cd": (["NEC - PC Engine CD & TurboGrafx CD.csv"], []),
+    "pc-engine-cd": (["NEC - PC Engine CD & TurboGrafx CD.csv"], []),
+    "supergrafx": (["NEC - PC Engine SuperGrafx.csv"], []),
+    "segacd": (["Sega - Mega CD & Sega CD.csv"], []),
+    "sega-cd": (["Sega - Mega CD & Sega CD.csv"], []),
+    "mega-cd": (["Sega - Mega CD & Sega CD.csv"], []),
+    "sms": (["Sega - Master System - Mark III.csv"], []),
+    "master-system": (["Sega - Master System - Mark III.csv"], []),
+    "fds": (["Nintendo - Family Computer Disk System.csv"], []),
+    "family-computer-disk-system": (["Nintendo - Family Computer Disk System.csv"], []),
+    "msx": (["Microsoft - MSX.csv", "Microsoft - MSX2.csv"], []),
+    "msx2": (["Microsoft - MSX2.csv"], []),
+    "ws": (["Bandai - WonderSwan.csv"], []),
+    "wonderswan": (["Bandai - WonderSwan.csv"], []),
+    "wsc": (["Bandai - WonderSwan Color.csv"], []),
+    "wonderswan-color": (["Bandai - WonderSwan Color.csv"], []),
+    "ngp": (["SNK - NeoGeo Pocket.csv"], []),
+    "neogeo-pocket": (["SNK - NeoGeo Pocket.csv"], []),
+    "ngpc": (["SNK - NeoGeo Pocket Color.csv"], []),
+    "neogeo-pocket-color": (["SNK - NeoGeo Pocket Color.csv"], []),
+}
+
+
+def _resolve_zh_sources_for_platform(
+    platform_id: int | None,
+) -> tuple[str, list[str] | None, list[str]]:
+    """Resolve (platform_label, target_csv_names_or_None_for_all, target_gametdb_urls)."""
+    if platform_id is None:
+        return "全部平台", None, list(_ALL_GAMETDB_URLS)
+
+    from sqlalchemy import select
+    from handler.database.base_handler import sync_session
+    from models import Platform
+
+    with sync_session.begin() as session:
+        prow = session.execute(
+            select(
+                Platform.slug,
+                Platform.fs_slug,
+                Platform.libretro_slug,
+                Platform.name,
+                Platform.custom_name,
+            ).where(Platform.id == platform_id)
+        ).first()
+
+    if not prow:
+        return f"#{platform_id}", None, list(_ALL_GAMETDB_URLS)
+
+    pslug, pfsslug, plibretro, pname, pcustom = prow
+    label = str(pcustom or pname or pfsslug or pslug or f"#{platform_id}")
+    candidates = [
+        str(x).strip().lower()
+        for x in (pslug, pfsslug, pname)
+        if x and str(x).strip()
+    ]
+    for c in candidates:
+        if c in _PLATFORM_ZH_SOURCES:
+            csvs, tdbs = _PLATFORM_ZH_SOURCES[c]
+            return label, list(csvs), list(tdbs)
+
+    libretro_sys = resolve_libretro_system(
+        platform_slug=pslug or "",
+        fs_slug=pfsslug or "",
+        catalog_name=pname or "",
+        platform_libretro_slug=plibretro,
+    )
+    if libretro_sys:
+        return label, [f"{libretro_sys}.csv"], []
+
+    return label, None, list(_ALL_GAMETDB_URLS)
+
+
+def _parse_rom_name_cn_csv(
+    raw: str,
+    converter: Any | None,
 ) -> tuple[dict[str, str], dict[str, list[str]]]:
-    """Load cached zh-TW + cross-region mapping, fetching yingw/rom-name-cn + GameTDB when stale."""
     import csv
+
+    mapping: dict[str, str] = {}
+    tw_to_en_titles: dict[str, list[str]] = {}
+    cross_aliases: dict[str, list[str]] = {}
+
+    reader = csv.reader(raw.splitlines())
+    header = next(reader, None)
+    is_arcade_3col = bool(
+        header and len(header) >= 3 and header[0].strip().lower() == "mame name"
+    )
+    for row in reader:
+        if is_arcade_3col:
+            if len(row) < 3:
+                continue
+            mame_key, en_name, cn_name = row[0].strip(), row[1].strip(), row[2].strip()
+            if not cn_name:
+                continue
+            tw_name = _to_tw_text(cn_name, converter)
+            if mame_key:
+                mapping[mame_key] = tw_name
+            if en_name:
+                mapping[en_name] = tw_name
+                no_tags = _clean_title_for_tw(en_name)
+                if no_tags and no_tags not in mapping:
+                    mapping[no_tags] = tw_name
+                if no_tags:
+                    lst = tw_to_en_titles.setdefault(tw_name, [])
+                    if no_tags not in lst:
+                        lst.append(no_tags)
+            continue
+        if len(row) < 2:
+            continue
+        en_name, cn_name = row[0].strip(), row[1].strip()
+        if not en_name or not cn_name or en_name.lower() in {"name en", "en"}:
+            continue
+        tw_name = _to_tw_text(cn_name, converter)
+        mapping[en_name] = tw_name
+        no_tags = _clean_title_for_tw(en_name)
+        if no_tags and no_tags not in mapping:
+            mapping[no_tags] = tw_name
+        if no_tags:
+            lst = tw_to_en_titles.setdefault(tw_name, [])
+            if no_tags not in lst:
+                lst.append(no_tags)
+
+    for k, tw_name in list(mapping.items()):
+        peers = tw_to_en_titles.get(tw_name, [])
+        if len(peers) > 1:
+            k_clean = _clean_title_for_tw(k)
+            others = [p for p in peers if p != k and p != k_clean][:8]
+            if others:
+                cross_aliases[k] = others
+
+    return mapping, cross_aliases
+
+
+def _parse_gametdb_zip(
+    content: bytes,
+    converter: Any | None,
+) -> tuple[dict[str, str], dict[str, list[str]]]:
     import io
     import xml.etree.ElementTree as ET
     import zipfile
 
-    if not force_refresh and _ZH_TW_CACHE_PATH.is_file():
-        age = time.time() - _ZH_TW_CACHE_PATH.stat().st_mtime
-        if age < _ZH_TW_CACHE_TTL:
-            try:
-                cached = json.loads(_ZH_TW_CACHE_PATH.read_text(encoding="utf-8"))
-                return cached.get("mapping", {}), cached.get("aliases", {})
-            except Exception:
-                pass
+    mapping: dict[str, str] = {}
+    cross_aliases: dict[str, list[str]] = {}
+    with zipfile.ZipFile(io.BytesIO(content)) as zf:
+        xml_names = [n for n in zf.namelist() if n.endswith(".xml")]
+        if not xml_names:
+            return mapping, cross_aliases
+        with zf.open(xml_names[0]) as xf:
+            root = ET.parse(xf).getroot()
+            for game in root.findall("game"):
+                loc_titles: dict[str, str] = {}
+                for loc in game.findall("locale"):
+                    lang = (loc.attrib.get("lang") or "").upper()
+                    t_el = loc.find("title")
+                    if t_el is not None and t_el.text and t_el.text.strip():
+                        loc_titles[lang] = t_el.text.strip()
+                tw_title = loc_titles.get("ZHTW") or loc_titles.get("ZHCN")
+                if tw_title and "ZHTW" not in loc_titles:
+                    tw_title = _to_tw_text(tw_title, converter)
+                all_titles = list(dict.fromkeys(loc_titles.values()))
+                for code in ("EN", "US", "JA", "KO", "FR", "DE", "ES"):
+                    t = loc_titles.get(code)
+                    if not t:
+                        continue
+                    if tw_title:
+                        mapping.setdefault(t, tw_title)
+                    others = [x for x in all_titles if x != t][:8]
+                    if others:
+                        cur = cross_aliases.setdefault(t, [])
+                        for a in others:
+                            if a not in cur:
+                                cur.append(a)
+    return mapping, cross_aliases
+
+
+def _diff_source_mapping(
+    source_name: str,
+    old_map: dict[str, str],
+    new_map: dict[str, str],
+) -> tuple[int, int, list[dict[str, str]]]:
+    """Return (added_count, updated_count, sample_entries) between old and new mapping."""
+    if not old_map:
+        return len(new_map), 0, []
+    added_count = 0
+    updated_count = 0
+    updated_samples: list[dict[str, str]] = []
+    added_samples: list[dict[str, str]] = []
+    for k, new_v in new_map.items():
+        if k not in old_map:
+            added_count += 1
+            if len(added_samples) < 20:
+                added_samples.append(
+                    {"source": source_name, "key": k, "old": "", "new": new_v, "type": "added"}
+                )
+        elif old_map[k] != new_v:
+            updated_count += 1
+            if len(updated_samples) < 40:
+                updated_samples.append(
+                    {
+                        "source": source_name,
+                        "key": k,
+                        "old": old_map[k],
+                        "new": new_v,
+                        "type": "updated",
+                    }
+                )
+    return added_count, updated_count, (updated_samples + added_samples)[:50]
+
+
+async def _ensure_tw_mapping_cache(
+    force_refresh: bool = False,
+    platform_id: int | None = None,
+) -> tuple[dict[str, str], dict[str, list[str]]]:
+    mapping, cross_aliases, _meta = await _ensure_tw_mapping_cache_with_meta(
+        force_refresh=force_refresh,
+        check_source_update=False,
+        platform_id=platform_id,
+    )
+    return mapping, cross_aliases
+
+
+async def _ensure_tw_mapping_cache_with_meta(
+    force_refresh: bool = False,
+    check_source_update: bool = False,
+    platform_id: int | None = None,
+) -> tuple[dict[str, str], dict[str, list[str]], dict[str, Any]]:
+    """Load per-platform or full zh-TW mapping, checking per-file SHA/ETag when requested."""
+    platform_label, target_csvs, target_tdb_urls = await asyncio.to_thread(
+        _resolve_zh_sources_for_platform, platform_id
+    )
+
+    cached_data: dict[str, Any] = {}
+    if _ZH_TW_CACHE_PATH.is_file():
+        try:
+            cached_data = json.loads(_ZH_TW_CACHE_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            cached_data = {}
+
+    sources: dict[str, dict[str, Any]] = {}
+    if isinstance(cached_data.get("sources"), dict):
+        sources = dict(cached_data["sources"])
+
+    # Fast path: no remote check requested and we already have cache
+    if not force_refresh and not check_source_update and cached_data:
+        if sources:
+            merged_map: dict[str, str] = {}
+            merged_aliases: dict[str, list[str]] = {}
+            selected_keys = (
+                list(sources.keys())
+                if target_csvs is None
+                else [k for k in [*target_csvs, *target_tdb_urls] if k in sources]
+            )
+            if selected_keys or target_csvs is not None:
+                for key in selected_keys:
+                    src_entry = sources.get(key) or {}
+                    merged_map.update(src_entry.get("mapping") or {})
+                    for ak, av in (src_entry.get("aliases") or {}).items():
+                        cur = merged_aliases.setdefault(ak, [])
+                        for a in av:
+                            if a not in cur:
+                                cur.append(a)
+                return (
+                    merged_map,
+                    merged_aliases,
+                    {
+                        "source_pushed_at": str(cached_data.get("source_pushed_at") or ""),
+                        "fetched_at": int(cached_data.get("fetched_at") or 0),
+                        "source_updated": False,
+                        "platform_label": platform_label,
+                        "checked_sources": selected_keys,
+                        "updated_sources": [],
+                    },
+                )
+        elif cached_data.get("mapping"):
+            return (
+                cached_data.get("mapping", {}),
+                cached_data.get("aliases", {}),
+                {
+                    "source_pushed_at": str(cached_data.get("source_pushed_at") or ""),
+                    "fetched_at": int(cached_data.get("fetched_at") or 0),
+                    "source_updated": False,
+                    "platform_label": platform_label,
+                    "checked_sources": [],
+                    "updated_sources": [],
+                },
+            )
 
     converter = None
     try:
@@ -2293,135 +2653,213 @@ async def _ensure_tw_mapping_cache(
     except Exception:
         converter = None
 
-    mapping: dict[str, str] = {}
-    tw_to_en_titles: dict[str, list[str]] = {}
-    cross_aliases: dict[str, list[str]] = {}
+    now_ts = int(time.time())
+    checked_sources: list[str] = []
+    updated_sources: list[str] = []
+    diff_added = 0
+    diff_updated = 0
+    diff_entries: list[dict[str, str]] = []
+    remote_date = ""
 
     async with httpx2.AsyncClient(timeout=25.0, follow_redirects=True) as client:
-        try:
-            resp = await client.get(
-                "https://api.github.com/repos/yingw/rom-name-cn/contents",
-                headers={
-                    "User-Agent": "RomM-ZH-Tool/1.0",
-                    "Accept": "application/vnd.github+json",
-                },
-            )
-            resp.raise_for_status()
-            items = resp.json()
-            csv_urls = [
-                str(it.get("download_url"))
-                for it in items
-                if isinstance(it, dict)
-                and str(it.get("name", "")).endswith(".csv")
-                and it.get("download_url")
-            ]
-            for dl_url in csv_urls:
+        # 1. Check yingw/rom-name-cn per-file SHAs
+        want_csvs = target_csvs is None or len(target_csvs) > 0
+        matched_csv_names: list[str] = []
+        if want_csvs:
+            try:
+                resp = await client.get(
+                    "https://api.github.com/repos/yingw/rom-name-cn/contents",
+                    headers={
+                        "User-Agent": "RomM-ZH-Tool/1.0",
+                        "Accept": "application/vnd.github+json",
+                    },
+                )
+                resp.raise_for_status()
+                items = resp.json()
+                by_lower: dict[str, dict[str, str]] = {}
+                for it in items:
+                    if (
+                        isinstance(it, dict)
+                        and str(it.get("name", "")).endswith(".csv")
+                        and it.get("download_url")
+                    ):
+                        name_str = str(it["name"])
+                        by_lower[name_str.lower()] = {
+                            "name": name_str,
+                            "sha": str(it.get("sha") or ""),
+                            "download_url": str(it["download_url"]),
+                        }
+
+                if target_csvs is None:
+                    selected_csv_infos = list(by_lower.values())
+                else:
+                    selected_csv_infos = [
+                        by_lower[c.lower()]
+                        for c in target_csvs
+                        if c.lower() in by_lower
+                    ]
+
+                for info in selected_csv_infos:
+                    cname = info["name"]
+                    csha = info["sha"]
+                    dl_url = info["download_url"]
+                    matched_csv_names.append(cname)
+                    checked_sources.append(cname)
+                    prev = sources.get(cname) or {}
+                    if (
+                        not force_refresh
+                        and prev
+                        and csha
+                        and prev.get("sha") == csha
+                        and prev.get("mapping") is not None
+                    ):
+                        continue
+                    try:
+                        r = await client.get(dl_url, headers={"User-Agent": "RomM-ZH-Tool/1.0"})
+                        r.raise_for_status()
+                        raw = r.content.decode("utf-8-sig", "replace")
+                        m_part, a_part = _parse_rom_name_cn_csv(raw, converter)
+                        old_part = prev.get("mapping") or {}
+                        if old_part:
+                            d_add, d_upd, d_samples = _diff_source_mapping(cname, old_part, m_part)
+                            diff_added += d_add
+                            diff_updated += d_upd
+                            if len(diff_entries) < 50:
+                                diff_entries.extend(d_samples[: 50 - len(diff_entries)])
+                        sources[cname] = {
+                            "sha": csha,
+                            "fetched_at": now_ts,
+                            "mapping": m_part,
+                            "aliases": a_part,
+                        }
+                        updated_sources.append(cname)
+                    except Exception as exc:
+                        log.debug(f"Minerva: skip rom-name-cn CSV {dl_url}: {exc}")
+
+                # Fetch last commit date for the specific platform CSV (or repo if all)
                 try:
-                    r = await client.get(dl_url, headers={"User-Agent": "RomM-ZH-Tool/1.0"})
-                    r.raise_for_status()
-                    raw = r.content.decode("utf-8-sig", "replace")
-                    reader = csv.reader(raw.splitlines())
-                    header = next(reader, None)
-                    is_arcade_3col = bool(
-                        header and len(header) >= 3 and header[0].strip().lower() == "mame name"
-                    )
-                    for row in reader:
-                        if is_arcade_3col:
-                            if len(row) < 3:
-                                continue
-                            mame_key, en_name, cn_name = row[0].strip(), row[1].strip(), row[2].strip()
-                            if not cn_name:
-                                continue
-                            tw_name = _to_tw_text(cn_name, converter)
-                            if mame_key:
-                                mapping[mame_key] = tw_name
-                            if en_name:
-                                mapping[en_name] = tw_name
-                                no_tags = _clean_title_for_tw(en_name)
-                                if no_tags and no_tags not in mapping:
-                                    mapping[no_tags] = tw_name
-                                if no_tags:
-                                    lst = tw_to_en_titles.setdefault(tw_name, [])
-                                    if no_tags not in lst:
-                                        lst.append(no_tags)
-                            continue
-                        if len(row) < 2:
-                            continue
-                        en_name, cn_name = row[0].strip(), row[1].strip()
-                        if not en_name or not cn_name or en_name.lower() in {"name en", "en"}:
-                            continue
-                        tw_name = _to_tw_text(cn_name, converter)
-                        mapping[en_name] = tw_name
-                        no_tags = _clean_title_for_tw(en_name)
-                        if no_tags and no_tags not in mapping:
-                            mapping[no_tags] = tw_name
-                        if no_tags:
-                            lst = tw_to_en_titles.setdefault(tw_name, [])
-                            if no_tags not in lst:
-                                lst.append(no_tags)
-                except Exception as exc:
-                    log.debug(f"Minerva: skip rom-name-cn CSV {dl_url}: {exc}")
-        except Exception as exc:
-            log.warning(f"Minerva: failed fetching yingw/rom-name-cn: {exc}")
+                    if target_csvs is not None and len(matched_csv_names) >= 1:
+                        r_commit = await client.get(
+                            "https://api.github.com/repos/yingw/rom-name-cn/commits",
+                            params={"path": matched_csv_names[0], "per_page": 1},
+                            headers={
+                                "User-Agent": "RomM-ZH-Tool/1.0",
+                                "Accept": "application/vnd.github+json",
+                            },
+                        )
+                        if r_commit.status_code == 200 and isinstance(r_commit.json(), list) and r_commit.json():
+                            remote_date = str(
+                                ((r_commit.json()[0].get("commit") or {}).get("committer") or {}).get("date")
+                                or ""
+                            )
+                    elif target_csvs is None:
+                        r_repo = await client.get(
+                            "https://api.github.com/repos/yingw/rom-name-cn",
+                            headers={
+                                "User-Agent": "RomM-ZH-Tool/1.0",
+                                "Accept": "application/vnd.github+json",
+                            },
+                        )
+                        if r_repo.status_code == 200:
+                            remote_date = str(r_repo.json().get("pushed_at") or "")
+                except Exception:
+                    pass
+            except Exception as exc:
+                log.warning(f"Minerva: failed fetching yingw/rom-name-cn: {exc}")
 
-        for k, tw_name in list(mapping.items()):
-            peers = tw_to_en_titles.get(tw_name, [])
-            if len(peers) > 1:
-                k_clean = _clean_title_for_tw(k)
-                others = [p for p in peers if p != k and p != k_clean][:8]
-                if others:
-                    cross_aliases[k] = others
-
-        tdb_urls = [
-            "https://www.gametdb.com/wiitdb.zip",
-            "https://www.gametdb.com/dstdb.zip",
-            "https://www.gametdb.com/3dstdb.zip",
-            "https://www.gametdb.com/switchtdb.zip",
-            "https://www.gametdb.com/wiiutdb.zip",
-        ]
-        for zurl in tdb_urls:
+        # 2. Check GameTDB per-platform ZIPs via ETag / Last-Modified
+        for zurl in target_tdb_urls:
+            checked_sources.append(zurl.rsplit("/", 1)[-1])
+            prev = sources.get(zurl) or {}
+            need_download = force_refresh or not prev or prev.get("mapping") is None
+            remote_etag = ""
+            remote_lm = ""
+            if not need_download and check_source_update:
+                try:
+                    rh = await client.head(zurl, headers={"User-Agent": "RomM-ZH-Tool/1.0"})
+                    if rh.status_code == 200:
+                        remote_etag = str(rh.headers.get("etag") or "")
+                        remote_lm = str(rh.headers.get("last-modified") or "")
+                        if (remote_etag and remote_etag != prev.get("etag")) or (
+                            remote_lm and remote_lm != prev.get("last_modified")
+                        ):
+                            need_download = True
+                except Exception:
+                    pass
+            if not need_download:
+                continue
             try:
                 r = await client.get(zurl, headers={"User-Agent": "RomM-ZH-Tool/1.0"})
                 r.raise_for_status()
-                with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
-                    xml_names = [n for n in zf.namelist() if n.endswith(".xml")]
-                    if not xml_names:
-                        continue
-                    with zf.open(xml_names[0]) as xf:
-                        root = ET.parse(xf).getroot()
-                        for game in root.findall("game"):
-                            loc_titles: dict[str, str] = {}
-                            for loc in game.findall("locale"):
-                                lang = (loc.attrib.get("lang") or "").upper()
-                                t_el = loc.find("title")
-                                if t_el is not None and t_el.text and t_el.text.strip():
-                                    loc_titles[lang] = t_el.text.strip()
-                            tw_title = loc_titles.get("ZHTW") or loc_titles.get("ZHCN")
-                            if tw_title and "ZHTW" not in loc_titles:
-                                tw_title = _to_tw_text(tw_title, converter)
-                            all_titles = list(dict.fromkeys(loc_titles.values()))
-                            for code in ("EN", "US", "JA", "KO", "FR", "DE", "ES"):
-                                t = loc_titles.get(code)
-                                if not t:
-                                    continue
-                                if tw_title:
-                                    mapping.setdefault(t, tw_title)
-                                others = [x for x in all_titles if x != t][:8]
-                                if others:
-                                    cur = cross_aliases.setdefault(t, [])
-                                    for a in others:
-                                        if a not in cur:
-                                            cur.append(a)
+                m_part, a_part = _parse_gametdb_zip(r.content, converter)
+                zname = zurl.rsplit("/", 1)[-1]
+                old_part = prev.get("mapping") or {}
+                if old_part:
+                    d_add, d_upd, d_samples = _diff_source_mapping(zname, old_part, m_part)
+                    diff_added += d_add
+                    diff_updated += d_upd
+                    if len(diff_entries) < 50:
+                        diff_entries.extend(d_samples[: 50 - len(diff_entries)])
+                sources[zurl] = {
+                    "etag": str(r.headers.get("etag") or remote_etag),
+                    "last_modified": str(r.headers.get("last-modified") or remote_lm),
+                    "fetched_at": now_ts,
+                    "mapping": m_part,
+                    "aliases": a_part,
+                }
+                updated_sources.append(zname)
             except Exception as exc:
                 log.debug(f"Minerva: skip GameTDB {zurl}: {exc}")
 
-    if mapping or cross_aliases:
+    # Merge only the sources belonging to the requested platform (or all if platform_id is None)
+    merged_mapping: dict[str, str] = {}
+    merged_aliases: dict[str, list[str]] = {}
+    if target_csvs is None:
+        selected_keys = list(sources.keys())
+    else:
+        selected_keys = [k for k in [*matched_csv_names, *target_csvs, *target_tdb_urls] if k in sources]
+        # deduplicate preserving order
+        selected_keys = list(dict.fromkeys(selected_keys))
+
+    for key in selected_keys:
+        src_entry = sources.get(key) or {}
+        merged_mapping.update(src_entry.get("mapping") or {})
+        for ak, av in (src_entry.get("aliases") or {}).items():
+            cur = merged_aliases.setdefault(ak, [])
+            for a in av:
+                if a not in cur:
+                    cur.append(a)
+
+    final_pushed_at = remote_date or str(cached_data.get("source_pushed_at") or "")
+    if sources:
         _ZH_TW_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
         _ZH_TW_CACHE_PATH.write_text(
-            json.dumps({"mapping": mapping, "aliases": cross_aliases}, ensure_ascii=False),
+            json.dumps(
+                {
+                    "version": 2,
+                    "source_pushed_at": final_pushed_at,
+                    "fetched_at": now_ts,
+                    "sources": sources,
+                },
+                ensure_ascii=False,
+            ),
             encoding="utf-8",
         )
-    return mapping, cross_aliases
+    return (
+        merged_mapping,
+        merged_aliases,
+        {
+            "source_pushed_at": final_pushed_at,
+            "fetched_at": now_ts,
+            "source_updated": bool(updated_sources),
+            "platform_label": platform_label,
+            "checked_sources": checked_sources,
+            "updated_sources": updated_sources,
+            "diff_added": diff_added,
+            "diff_updated": diff_updated,
+            "diff_entries": diff_entries,
+        },
+    )
 
 
 _zh_sync_state: dict[str, Any] = {
@@ -2432,19 +2870,46 @@ _zh_sync_state: dict[str, Any] = {
     "updated": 0,
     "skipped": 0,
     "dictionary_entries": 0,
+    "source_pushed_at": "",
+    "fetched_at": 0,
+    "source_updated": False,
+    "platform_label": "",
+    "checked_sources": [],
+    "updated_sources": [],
+    "diff_added": 0,
+    "diff_updated": 0,
+    "diff_entries": [],
+    "updated_roms": [],
     "error": "",
 }
 _zh_sync_task: asyncio.Task[None] | None = None
 
 
 def get_sync_tw_names_status() -> dict[str, Any]:
-    return dict(_zh_sync_state)
+    out = dict(_zh_sync_state)
+    if not out.get("source_pushed_at") and _ZH_TW_CACHE_PATH.is_file():
+        try:
+            cached = json.loads(_ZH_TW_CACHE_PATH.read_text(encoding="utf-8"))
+            out["source_pushed_at"] = str(cached.get("source_pushed_at") or "")
+            out["fetched_at"] = int(cached.get("fetched_at") or 0)
+            if not out.get("dictionary_entries"):
+                if isinstance(cached.get("sources"), dict):
+                    out["dictionary_entries"] = sum(
+                        len((v or {}).get("mapping") or {})
+                        for v in cached["sources"].values()
+                    )
+                else:
+                    out["dictionary_entries"] = len(cached.get("mapping") or {})
+        except Exception:
+            pass
+    return out
 
 
 async def _run_sync_tw_names_job(
     platform_id: int | None = None,
     overwrite_name: bool = False,
     force_refresh: bool = False,
+    check_update: bool = True,
 ) -> None:
     try:
         _zh_sync_state.update(
@@ -2456,11 +2921,32 @@ async def _run_sync_tw_names_job(
                 "updated": 0,
                 "skipped": 0,
                 "dictionary_entries": 0,
+                "source_updated": False,
+                "platform_label": "",
+                "checked_sources": [],
+                "updated_sources": [],
+                "diff_added": 0,
+                "diff_updated": 0,
+                "diff_entries": [],
+                "updated_roms": [],
                 "error": "",
             }
         )
-        tw_map, cross_aliases = await _ensure_tw_mapping_cache(force_refresh=force_refresh)
+        tw_map, cross_aliases, meta = await _ensure_tw_mapping_cache_with_meta(
+            force_refresh=force_refresh,
+            check_source_update=check_update,
+            platform_id=platform_id,
+        )
         _zh_sync_state["dictionary_entries"] = len(tw_map)
+        _zh_sync_state["source_pushed_at"] = meta.get("source_pushed_at", "")
+        _zh_sync_state["fetched_at"] = meta.get("fetched_at", 0)
+        _zh_sync_state["source_updated"] = bool(meta.get("source_updated", False))
+        _zh_sync_state["platform_label"] = str(meta.get("platform_label") or "")
+        _zh_sync_state["checked_sources"] = list(meta.get("checked_sources") or [])
+        _zh_sync_state["updated_sources"] = list(meta.get("updated_sources") or [])
+        _zh_sync_state["diff_added"] = int(meta.get("diff_added") or 0)
+        _zh_sync_state["diff_updated"] = int(meta.get("diff_updated") or 0)
+        _zh_sync_state["diff_entries"] = list(meta.get("diff_entries") or [])
         _zh_sync_state["phase"] = "matching"
 
         def _on_progress(cur: int, tot: int, upd: int) -> None:
@@ -2483,6 +2969,7 @@ async def _run_sync_tw_names_job(
                 "current": _zh_sync_state.get("total", 0),
                 "updated": res.get("updated", 0),
                 "skipped": res.get("skipped", 0),
+                "updated_roms": list(res.get("updated_roms") or []),
                 "dictionary_entries": len(tw_map),
                 "error": "",
             }
@@ -2502,6 +2989,7 @@ async def start_sync_tw_names(
     platform_id: int | None = None,
     overwrite_name: bool = False,
     force_refresh: bool = False,
+    check_update: bool = True,
 ) -> dict[str, Any]:
     """Start background zh-TW + cross-region alias sync if not already running."""
     global _zh_sync_task
@@ -2515,6 +3003,7 @@ async def start_sync_tw_names(
             "total": 0,
             "updated": 0,
             "skipped": 0,
+            "source_updated": False,
             "error": "",
         }
     )
@@ -2523,6 +3012,7 @@ async def start_sync_tw_names(
             platform_id=platform_id,
             overwrite_name=overwrite_name,
             force_refresh=force_refresh,
+            check_update=check_update,
         )
     )
     return get_sync_tw_names_status()
@@ -2534,7 +3024,10 @@ async def sync_tw_names_from_open_source(
     force_refresh: bool = False,
 ) -> dict[str, Any]:
     """Fetch/use cached zh-TW + cross-region dictionary and apply to RomM library."""
-    tw_map, cross_aliases = await _ensure_tw_mapping_cache(force_refresh=force_refresh)
+    tw_map, cross_aliases = await _ensure_tw_mapping_cache(
+        force_refresh=force_refresh,
+        platform_id=platform_id,
+    )
     res = batch_rename_roms_zh(
         tw_map,
         platform_id=platform_id,
