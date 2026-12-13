@@ -93,7 +93,9 @@ watch(
       await pollBtTask();
       if (
         btTask.value &&
-        (btTask.value.status === "downloading" || btTask.value.status === "paused")
+        (btTask.value.status === "downloading" ||
+          btTask.value.status === "paused" ||
+          btTask.value.status === "queued")
       ) {
         btPollTimer = setInterval(() => {
           void pollBtTask();
@@ -143,8 +145,14 @@ async function pollBtTask() {
 async function startMinervaBtDownload() {
   btStarting.value = true;
   try {
-    await api.post(`/minerva/download-rom/${props.rom.id}`);
-    snackbar.success(`已開始 BT 下載：${props.rom.fs_name}`);
+    const { data } = await api.post<{ status?: string }>(
+      `/minerva/download-rom/${props.rom.id}`,
+    );
+    if (data?.status === "queued") {
+      snackbar.info(`同種子包已有下載中任務，已加入排隊等待：${props.rom.fs_name}`);
+    } else {
+      snackbar.success(`已開始 BT 下載：${props.rom.fs_name}`);
+    }
     await pollBtTask();
     if (!btPollTimer) {
       btPollTimer = setInterval(() => {
@@ -361,6 +369,13 @@ function onLogoLoad(event: Event) {
             <RButton variant="text" size="sm" @click="cancelBtTask">
               <RIcon name="mdi-close" />
               取消
+            </RButton>
+          </template>
+          <template v-else-if="btTask.status === 'queued'">
+            <RTag text="排隊等待中（同種子包完成後自動開始）" tone="warning" size="small" />
+            <RButton variant="text" size="sm" @click="cancelBtTask">
+              <RIcon name="mdi-close" />
+              取消排隊
             </RButton>
           </template>
           <template v-else-if="btTask.status === 'paused'">

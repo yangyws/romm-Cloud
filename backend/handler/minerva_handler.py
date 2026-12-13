@@ -36,6 +36,87 @@ ARIA2_STATUS_KEYS = [
 ]
 
 
+def _extract_info_hash(magnet: str) -> str:
+    """Extract lowercase 40-char hex info_hash from a magnet URI (hex or Base32)."""
+    m_hex = re.search(r"btih:([0-9a-fA-F]{40})", magnet)
+    if m_hex:
+        return m_hex.group(1).lower()
+    m_b32 = re.search(r"btih:([A-Za-z2-7]{32})(?:&|$)", magnet)
+    if m_b32:
+        try:
+            return base64.b32decode(m_b32.group(1).upper()).hex().lower()
+        except Exception:
+            return ""
+    return ""
+
+
+def _extract_magnet_so_index(magnet: str) -> int | None:
+    """Extract Minerva's 0-based `so=` file index if present in the magnet URI."""
+    m = re.search(r"[?&]so=(\d+)(?:&|$)", magnet)
+    return int(m.group(1)) if m else None
+
+
+def _torrent_cache_dir() -> Path:
+    d = _torrents_dir() / "cache"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _cached_torrent_path(info_hash: str) -> Path:
+    return _torrent_cache_dir() / f"{info_hash.strip().lower()}.torrent"
+
+
+def _save_cached_torrent(info_hash: str, data: bytes) -> None:
+    ih = info_hash.strip().lower()
+    if not ih or not data:
+        return
+    try:
+        dest = _cached_torrent_path(ih)
+        tmp = dest.with_suffix(".torrent.tmp")
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+    except Exception as exc:
+        log.warning(f"Minerva: failed to cache torrent {ih}: {exc}")
+
+
+async def _has_active_infohash_task(info_hash: str, exclude_gid: str = "") -> bool:
+    """Return True if another live download/paused task currently occupies this infoHash."""
+    ih = info_hash.strip().lower()
+    if not ih:
+        return False
+    with _get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT gid FROM download_tasks
+            WHERE lower(info_hash) = ?
+              AND status IN ('downloading', 'paused')
+              AND gid != ?
+            LIMIT 1
+            """,
+            (ih, exclude_gid),
+        ).fetchone()
+        if row:
+            return True
+        live_gids = {
+            r["gid"]
+            for r in conn.execute(
+                "SELECT gid FROM download_tasks WHERE status IN ('downloading', 'paused')"
+            ).fetchall()
+        }
+    try:
+        active = await aria2_client.tell_active(["gid", "status", "infoHash"])
+        waiting = await aria2_client.tell_waiting(0, 100, ["gid", "status", "infoHash"])
+    except Aria2Error:
+        return False
+    for item in [*active, *waiting]:
+        if (item.get("infoHash") or "").strip().lower() != ih:
+            continue
+        igid = item["gid"]
+        if igid != exclude_gid and igid in live_gids:
+            return True
+    return False
+
+
 async def _cleanup_aria2_infohash(info_hash: str, force_gid: str = "") -> None:
     """Clear stale/finished Aria2 tasks sharing the same infoHash before registering a new one."""
     ih = info_hash.strip().lower()
@@ -172,6 +253,8 @@ def _get_conn() -> sqlite3.Connection:
             rom_id INTEGER DEFAULT NULL,
             stage TEXT NOT NULL DEFAULT 'downloading',
             full_path TEXT NOT NULL DEFAULT '',
+            info_hash TEXT NOT NULL DEFAULT '',
+            magnet TEXT NOT NULL DEFAULT '',
             created_at INTEGER NOT NULL
         )
         """
@@ -180,6 +263,8 @@ def _get_conn() -> sqlite3.Connection:
         "ALTER TABLE download_tasks ADD COLUMN rom_id INTEGER DEFAULT NULL",
         "ALTER TABLE download_tasks ADD COLUMN stage TEXT NOT NULL DEFAULT 'downloading'",
         "ALTER TABLE download_tasks ADD COLUMN full_path TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE download_tasks ADD COLUMN info_hash TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE download_tasks ADD COLUMN magnet TEXT NOT NULL DEFAULT ''",
     ):
         try:
             conn.execute(alter_sql)
@@ -348,7 +433,17 @@ async def fetch_torrent_url(url: str) -> dict[str, Any]:
 
 
 MINERVA_BASE_URL = "https://minerva-archive.org"
-MINERVA_CATALOG_GROUPS = ("No-Intro", "Redump")
+MINERVA_CATALOG_GROUPS = (
+    "No-Intro",
+    "Redump",
+    "FinalBurn Neo",
+    "MAME",
+    "HBMAME",
+    "Total DOS Collection",
+    "Hardware Target Game Database",
+    "T-En Collection",
+    "TeknoParrot",
+)
 
 
 def _parse_human_size(text: str) -> int:
@@ -376,24 +471,49 @@ async def fetch_online_catalog(force_refresh: bool = False) -> list[dict[str, An
 
     entries: list[tuple[str, str, str, str, int]] = []
     now = int(time.time())
-    pattern = re.compile(
-        r'<a\s+href="(/browse/(?:No-Intro|Redump)/[^"]+)"[^>]*>\s*<strong>([^<]+)/</strong>\s*</a>\s*<span>([^<]+)</span>',
+    subdir_pattern = re.compile(
+        r'<a\s+href="(/browse/[^"]+)"[^>]*>\s*<strong>([^<]+)/</strong>\s*</a>\s*<span>([^<]+)</span>',
         re.IGNORECASE,
     )
-    async with httpx2.AsyncClient(follow_redirects=True, timeout=30.0) as client:
-        for grp in MINERVA_CATALOG_GROUPS:
-            resp = await client.get(f"{MINERVA_BASE_URL}/browse/{grp}/")
+    rom_pattern = re.compile(
+        r'<a\s+href="/rom\?id=\d+"[^>]*>',
+        re.IGNORECASE,
+    )
+
+    async def _fetch_group(client: httpx2.AsyncClient, grp: str) -> list[tuple[str, str, str, str, int]]:
+        encoded_grp = quote(grp, safe="")
+        try:
+            resp = await client.get(f"{MINERVA_BASE_URL}/browse/{encoded_grp}/")
             resp.raise_for_status()
-            for href, raw_name, size_text in pattern.findall(resp.text):
-                entries.append(
-                    (
-                        href,
-                        grp,
-                        html_lib.unescape(raw_name).strip(),
-                        size_text.strip(),
-                        now,
-                    )
+        except Exception as exc:
+            log.warning(f"Minerva: failed to fetch catalog group {grp}: {exc}")
+            return []
+        out: list[tuple[str, str, str, str, int]] = []
+        for href, raw_name, size_text in subdir_pattern.findall(resp.text):
+            clean_href = html_lib.unescape(href)
+            if not clean_href.startswith(f"/browse/{encoded_grp}/") and not clean_href.startswith(f"/browse/{grp}/"):
+                continue
+            out.append(
+                (
+                    clean_href,
+                    grp,
+                    html_lib.unescape(raw_name).strip(),
+                    size_text.strip(),
+                    now,
                 )
+            )
+        if not out and rom_pattern.search(resp.text):
+            out.append((f"/browse/{encoded_grp}/", grp, grp, "-", now))
+        return out
+
+    async with httpx2.AsyncClient(
+        follow_redirects=True,
+        timeout=45.0,
+        headers={"User-Agent": "RomM-Minerva/1.0"},
+    ) as client:
+        group_results = await asyncio.gather(*(_fetch_group(client, grp) for grp in MINERVA_CATALOG_GROUPS))
+        for res in group_results:
+            entries.extend(res)
 
     if entries:
         with _get_conn() as conn:
@@ -422,17 +542,44 @@ async def sync_online_platform(path: str, name: str = "") -> dict[str, Any]:
     if not clean_path.startswith("/browse/"):
         raise ValueError("Invalid Minerva catalog path")
 
-    url = f"{MINERVA_BASE_URL}{clean_path}"
-    async with httpx2.AsyncClient(follow_redirects=True, timeout=60.0) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
-        page_html = resp.text
-
-    pattern = re.compile(
+    rom_pattern = re.compile(
         r'<a\s+href="/rom\?id=(\d+)"[^>]*>([^<]+)</a>\s*<span>([^<]+)</span>',
         re.IGNORECASE,
     )
-    matches = pattern.findall(page_html)
+    subdir_pattern = re.compile(
+        r'<a\s+href="(/browse/[^"]+)"[^>]*>\s*<strong>([^<]+)/</strong>\s*</a>',
+        re.IGNORECASE,
+    )
+
+    async with httpx2.AsyncClient(
+        follow_redirects=True,
+        timeout=180.0,
+        headers={"User-Agent": "RomM-Minerva/1.0"},
+    ) as client:
+        resp = await client.get(f"{MINERVA_BASE_URL}{clean_path}")
+        resp.raise_for_status()
+        page_html = resp.text
+        matches = rom_pattern.findall(page_html)
+
+        # Some groups (e.g. Total DOS Collection/Games/) nest ROMs inside letter/category subdirs.
+        if not matches:
+            visited = {clean_path}
+            sub_paths = [
+                html_lib.unescape(h).strip()
+                for h, _ in subdir_pattern.findall(page_html)
+                if html_lib.unescape(h).strip().startswith(clean_path)
+            ]
+            for sp in sub_paths[:40]:
+                if sp in visited:
+                    continue
+                visited.add(sp)
+                try:
+                    sub_resp = await client.get(f"{MINERVA_BASE_URL}{sp}")
+                    sub_resp.raise_for_status()
+                    matches.extend(rom_pattern.findall(sub_resp.text))
+                except Exception:
+                    continue
+
     if not matches:
         raise ValueError("No ROM entries found on Minerva platform page")
 
@@ -833,6 +980,92 @@ def _safe_platform_dir(platform_folder: str) -> Path:
     return target
 
 
+async def _start_aria2_for_entry(
+    *,
+    source_type: str,
+    torrent_path: str,
+    file_index: int,
+    file_name: str,
+    full_path: str,
+    tmp_dir: Path,
+    magnet: str,
+    info_hash: str,
+) -> tuple[str, str, int]:
+    """Start Aria2 task, skipping Stage-1 DHT metadata if cached .torrent exists."""
+    if source_type == "online":
+        if info_hash:
+            cached_path = _cached_torrent_path(info_hash)
+            if cached_path.is_file():
+                try:
+                    raw_bytes = cached_path.read_bytes()
+                    parsed = parse_torrent_bytes(raw_bytes, filename_hint=file_name)
+                    matched = _match_torrent_file_index(
+                        parsed["files"], file_name, full_path
+                    )
+                    if not matched:
+                        so_idx = _extract_magnet_so_index(magnet)
+                        if so_idx is not None and 0 <= so_idx < len(parsed["files"]):
+                            f_idx, _, f_size = parsed["files"][so_idx]
+                            matched = (f_idx, f_size)
+                    if matched:
+                        select_idx, matched_size = matched
+                        await _cleanup_aria2_infohash(info_hash)
+                        torrent_b64 = base64.b64encode(raw_bytes).decode("ascii")
+                        gid = await aria2_client.add_torrent(
+                            torrent_b64,
+                            options={
+                                "dir": str(tmp_dir),
+                                "select-file": str(select_idx),
+                                "seed-time": "0",
+                                "allow-overwrite": "true",
+                                "follow-torrent": "false",
+                            },
+                        )
+                        log.info(
+                            f"Minerva: cache hit for {info_hash}, skipped Stage-1 metadata (select-file={select_idx}, file={file_name})"
+                        )
+                        return gid, "downloading", matched_size
+                except Exception as exc:
+                    log.warning(
+                        f"Minerva: cached torrent {info_hash} unusable, falling back to Stage-1: {exc}"
+                    )
+
+        if info_hash:
+            await _cleanup_aria2_infohash(info_hash)
+
+        # Stage 1: fetch ONLY the .torrent metadata so Aria2 never downloads the full pack.
+        gid = await aria2_client.add_uri(
+            [magnet],
+            options={
+                "dir": str(tmp_dir),
+                "seed-time": "0",
+                "bt-metadata-only": "true",
+                "bt-save-metadata": "true",
+            },
+        )
+        return gid, "metadata", 0
+
+    tpath = Path(torrent_path)
+    if not tpath.exists():
+        raise ValueError("Torrent file missing from disk")
+
+    raw_bytes = tpath.read_bytes()
+    parsed_t = parse_torrent_bytes(raw_bytes)
+    await _cleanup_aria2_infohash(parsed_t["info_hash"])
+    torrent_b64 = base64.b64encode(raw_bytes).decode("ascii")
+    gid = await aria2_client.add_torrent(
+        torrent_b64,
+        options={
+            "dir": str(tmp_dir),
+            "select-file": str(file_index),
+            "seed-time": "0",
+            "allow-overwrite": "true",
+            "follow-torrent": "false",
+        },
+    )
+    return gid, "downloading", 0
+
+
 async def start_download(
     torrent_id: str,
     file_index: int,
@@ -852,18 +1085,36 @@ async def start_download(
             """,
             (torrent_id, file_index),
         ).fetchone()
+        existing = conn.execute(
+            """
+            SELECT gid, file_name, platform_folder, rom_id, status
+            FROM download_tasks
+            WHERE torrent_id = ? AND file_index = ?
+              AND status IN ('downloading', 'paused', 'queued')
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (torrent_id, file_index),
+        ).fetchone()
 
     if not trow or not frow:
         raise ValueError("Torrent or file index not found")
 
+    if existing:
+        return {
+            "gid": existing["gid"],
+            "file_name": existing["file_name"],
+            "platform_folder": existing["platform_folder"],
+            "rom_id": existing["rom_id"],
+            "status": existing["status"],
+        }
+
     await aria2_client.ensure_running()
 
-    tmp_dir = _tmp_base_dir() / uuid4().hex[:12]
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-
     source_type = trow["source_type"] or "torrent"
-    stage = "downloading"
     full_path = (frow["file_path"] or frow["file_name"] or "").lstrip("./")
+    magnet = ""
+    info_hash = ""
     if source_type == "online":
         async with httpx2.AsyncClient(follow_redirects=True, timeout=20.0) as client:
             resp = await client.get(
@@ -877,49 +1128,70 @@ async def start_download(
             raise ValueError("Minerva Archive did not return a valid magnet link")
         if rom_meta.get("fullPath"):
             full_path = str(rom_meta["fullPath"]).lstrip("./")
-
-        m_ih = re.search(r"btih:([0-9a-fA-F]{40})", magnet)
-        if m_ih:
-            await _cleanup_aria2_infohash(m_ih.group(1))
-
-        # Stage 1: fetch ONLY the .torrent metadata so Aria2 never downloads the full pack.
-        stage = "metadata"
-        gid = await aria2_client.add_uri(
-            [magnet],
-            options={
-                "dir": str(tmp_dir),
-                "seed-time": "0",
-                "bt-metadata-only": "true",
-                "bt-save-metadata": "true",
-            },
-        )
+        info_hash = _extract_info_hash(magnet)
     else:
         tpath = Path(trow["torrent_path"])
         if not tpath.exists():
             raise ValueError("Torrent file missing from disk")
-
-        raw_bytes = tpath.read_bytes()
-        parsed_t = parse_torrent_bytes(raw_bytes)
-        await _cleanup_aria2_infohash(parsed_t["info_hash"])
-        torrent_b64 = base64.b64encode(raw_bytes).decode("ascii")
-        gid = await aria2_client.add_torrent(
-            torrent_b64,
-            options={
-                "dir": str(tmp_dir),
-                "select-file": str(file_index),
-                "seed-time": "0",
-                "allow-overwrite": "true",
-                "follow-torrent": "false",
-            },
-        )
+        parsed_t = parse_torrent_bytes(tpath.read_bytes())
+        info_hash = parsed_t["info_hash"].lower()
 
     now = int(time.time())
+    if info_hash and await _has_active_infohash_task(info_hash):
+        gid = f"queued-{uuid4().hex[:12]}"
+        with _get_conn() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO download_tasks
+                    (gid, torrent_id, file_index, file_name, platform_folder, tmp_dir, status, total_length, error, rom_id, stage, full_path, info_hash, magnet, created_at)
+                VALUES (?, ?, ?, ?, ?, '', 'queued', ?, '', ?, 'queued', ?, ?, ?, ?)
+                """,
+                (
+                    gid,
+                    torrent_id,
+                    file_index,
+                    frow["file_name"],
+                    platform_folder.strip(),
+                    int(frow["size"]),
+                    rom_id,
+                    full_path,
+                    info_hash,
+                    magnet,
+                    now,
+                ),
+            )
+            conn.commit()
+        log.info(
+            f"Minerva: queued {frow['file_name']} ({gid}) waiting for infoHash {info_hash}"
+        )
+        return {
+            "gid": gid,
+            "file_name": frow["file_name"],
+            "platform_folder": platform_folder.strip(),
+            "rom_id": rom_id,
+            "status": "queued",
+        }
+
+    tmp_dir = _tmp_base_dir() / uuid4().hex[:12]
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    gid, stage, matched_size = await _start_aria2_for_entry(
+        source_type=source_type,
+        torrent_path=trow["torrent_path"],
+        file_index=file_index,
+        file_name=frow["file_name"],
+        full_path=full_path,
+        tmp_dir=tmp_dir,
+        magnet=magnet,
+        info_hash=info_hash,
+    )
+    total_len = matched_size if matched_size > 0 else int(frow["size"])
+
     with _get_conn() as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO download_tasks
-                (gid, torrent_id, file_index, file_name, platform_folder, tmp_dir, status, total_length, error, rom_id, stage, full_path, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'downloading', ?, '', ?, ?, ?, ?)
+                (gid, torrent_id, file_index, file_name, platform_folder, tmp_dir, status, total_length, error, rom_id, stage, full_path, info_hash, magnet, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'downloading', ?, '', ?, ?, ?, ?, ?, ?)
             """,
             (
                 gid,
@@ -928,10 +1200,12 @@ async def start_download(
                 frow["file_name"],
                 platform_folder.strip(),
                 str(tmp_dir),
-                int(frow["size"]),
+                total_len,
                 rom_id,
                 stage,
                 full_path,
+                info_hash,
+                magnet,
                 now,
             ),
         )
@@ -1073,18 +1347,26 @@ def get_synced_paths(platform_id: int) -> list[str]:
 def batch_rename_roms_zh(
     names: dict[str, str],
     platform_id: int | None = None,
+    aliases: dict[str, list[str]] | None = None,
+    preserve_original: bool = True,
 ) -> dict[str, Any]:
-    """Batch-update Rom.name (display title) from a {fs_name/stem: zh_name} map."""
+    """Batch-update Rom localized/cross-region aliases (and optionally Rom.name)."""
     from sqlalchemy import select
     from handler.database.base_handler import sync_session
     from handler.database.roms_handler import FILTER_VALUES_BUMP_KEY
-    from models.rom import Rom
+    from models.rom import Rom, rom_search_titles
 
-    if not names:
+    if not names and not aliases:
         return {"updated": 0, "skipped": 0}
 
     normalized = {k.strip(): v.strip() for k, v in names.items() if k.strip() and v.strip()}
     lower_map = {k.lower(): v for k, v in normalized.items()}
+    norm_aliases = {
+        k.strip(): [str(a).strip() for a in v if str(a).strip()]
+        for k, v in (aliases or {}).items()
+        if k.strip() and isinstance(v, list)
+    }
+    lower_aliases = {k.lower(): v for k, v in norm_aliases.items()}
     updated = 0
     skipped = 0
 
@@ -1096,19 +1378,72 @@ def batch_rename_roms_zh(
         for rom in roms:
             stem = Path(rom.fs_name).stem if rom.fs_name else ""
             no_tags = (rom.fs_name_no_tags or "").strip()
-            new_name = (
-                normalized.get(rom.fs_name or "")
-                or normalized.get(stem)
-                or normalized.get(no_tags)
-                or lower_map.get((rom.fs_name or "").lower())
-                or lower_map.get(stem.lower())
-                or lower_map.get(no_tags.lower())
-            )
-            if new_name and rom.name != new_name:
-                rom.name = new_name
+            candidates = [rom.fs_name or "", stem, no_tags]
+            new_name = ""
+            for c in candidates:
+                if not c:
+                    continue
+                new_name = normalized.get(c) or lower_map.get(c.lower()) or ""
+                if new_name:
+                    break
+
+            extra_aliases: list[str] = []
+            for c in candidates:
+                if not c:
+                    continue
+                found_a = norm_aliases.get(c) or lower_aliases.get(c.lower())
+                if found_a:
+                    extra_aliases = found_a
+                    break
+
+            if not new_name and not extra_aliases:
+                skipped += 1
+                continue
+
+            changed = False
+            manual = dict(rom.manual_metadata or {})
+            existing_alts = [
+                str(a).strip()
+                for a in (manual.get("alternative_names") or [])
+                if str(a).strip()
+            ]
+            seen_lower = {a.lower() for a in existing_alts}
+            merged_alts = list(existing_alts)
+
+            def _add_alt(val: str) -> None:
+                nonlocal changed
+                clean = val.strip()
+                if not clean:
+                    return
+                if clean.lower() not in seen_lower:
+                    seen_lower.add(clean.lower())
+                    merged_alts.append(clean)
+                    changed = True
+
+            if preserve_original:
+                if new_name and new_name != rom.name:
+                    _add_alt(new_name)
+                for a in extra_aliases:
+                    if a != rom.name:
+                        _add_alt(a)
+            else:
+                if rom.name and rom.name != new_name:
+                    _add_alt(rom.name)
+                for a in extra_aliases:
+                    if a != new_name:
+                        _add_alt(a)
+                if new_name and rom.name != new_name:
+                    rom.name = new_name
+                    changed = True
+
+            if changed:
+                manual["alternative_names"] = merged_alts
+                rom.manual_metadata = manual
+                rom.search_titles = rom_search_titles(rom)
                 updated += 1
             else:
                 skipped += 1
+
         if updated > 0:
             session.info[FILTER_VALUES_BUMP_KEY] = True
 
@@ -1193,16 +1528,39 @@ async def start_download_for_rom(rom_id: int) -> dict[str, Any]:
         raise ValueError("Platform not found")
 
     with _get_conn() as conn:
-        row = conn.execute(
-            """
-            SELECT f.torrent_id, f.file_index
-            FROM torrent_files f
-            WHERE f.file_name = ?
-            ORDER BY f.id DESC
-            LIMIT 1
-            """,
-            (rom.fs_name,),
-        ).fetchone()
+        synced_rows = conn.execute(
+            "SELECT path FROM synced_platform_paths WHERE platform_id = ?",
+            (rom.platform_id,),
+        ).fetchall()
+        scoped_tids = [
+            f"online:{hashlib.sha1(r['path'].strip().encode('utf-8')).hexdigest()[:16]}"
+            for r in synced_rows
+        ]
+        row = None
+        if scoped_tids:
+            placeholders = ",".join("?" for _ in scoped_tids)
+            row = conn.execute(
+                f"""
+                SELECT f.torrent_id, f.file_index
+                FROM torrent_files f
+                WHERE f.torrent_id IN ({placeholders})
+                  AND f.file_name = ?
+                ORDER BY f.id DESC
+                LIMIT 1
+                """,
+                (*scoped_tids, rom.fs_name),
+            ).fetchone()
+        if not row:
+            row = conn.execute(
+                """
+                SELECT f.torrent_id, f.file_index
+                FROM torrent_files f
+                WHERE f.file_name = ?
+                ORDER BY f.id DESC
+                LIMIT 1
+                """,
+                (rom.fs_name,),
+            ).fetchone()
 
     if not row:
         raise ValueError(
@@ -1267,7 +1625,14 @@ async def _promote_metadata_task(row: sqlite3.Row) -> tuple[str, str, int, str]:
     try:
         torrent_bytes = torrent_files[0].read_bytes()
         parsed = parse_torrent_bytes(torrent_bytes, filename_hint=file_name)
+        _save_cached_torrent(parsed["info_hash"], torrent_bytes)
         matched = _match_torrent_file_index(parsed["files"], file_name, full_path)
+        if not matched:
+            magnet_val = row["magnet"] if "magnet" in row.keys() else ""
+            so_idx = _extract_magnet_so_index(magnet_val or "")
+            if so_idx is not None and 0 <= so_idx < len(parsed["files"]):
+                f_idx, _, f_size = parsed["files"][so_idx]
+                matched = (f_idx, f_size)
         if not matched:
             return gid, "error", total_len, f"File {file_name} not found in torrent metadata"
         select_idx, matched_size = matched
@@ -1298,10 +1663,10 @@ async def _promote_metadata_task(row: sqlite3.Row) -> tuple[str, str, int, str]:
             conn.execute(
                 """
                 UPDATE download_tasks
-                SET gid = ?, stage = 'downloading', status = 'downloading', total_length = ?, error = ''
+                SET gid = ?, stage = 'downloading', status = 'downloading', total_length = ?, info_hash = ?, error = ''
                 WHERE gid = ?
                 """,
-                (new_gid, new_total, gid),
+                (new_gid, new_total, parsed["info_hash"].lower(), gid),
             )
             conn.commit()
         log.info(
@@ -1449,6 +1814,81 @@ async def _finalize_completed_task(row: sqlite3.Row) -> tuple[str, str]:
         return "error", str(exc)
 
 
+async def _promote_queued_tasks() -> bool:
+    """Start the oldest queued task for each infoHash that is now free. Returns True if any promoted."""
+    with _get_conn() as conn:
+        queued_rows = conn.execute(
+            "SELECT * FROM download_tasks WHERE status = 'queued' ORDER BY created_at ASC"
+        ).fetchall()
+    if not queued_rows:
+        return False
+
+    promoted_any = False
+    started_hashes: set[str] = set()
+    for row in queued_rows:
+        ih = (row["info_hash"] or "").strip().lower()
+        if ih and (ih in started_hashes or await _has_active_infohash_task(ih)):
+            continue
+        with _get_conn() as conn:
+            trow = conn.execute(
+                "SELECT torrent_path, source_type FROM torrents WHERE id = ?",
+                (row["torrent_id"],),
+            ).fetchone()
+        if not trow:
+            with _get_conn() as conn:
+                conn.execute(
+                    "UPDATE download_tasks SET status = 'error', error = ? WHERE gid = ?",
+                    ("Torrent entry no longer exists", row["gid"]),
+                )
+                conn.commit()
+            promoted_any = True
+            continue
+
+        tmp_dir = _tmp_base_dir() / uuid4().hex[:12]
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            await aria2_client.ensure_running()
+            new_gid, stage, matched_size = await _start_aria2_for_entry(
+                source_type=trow["source_type"] or "torrent",
+                torrent_path=trow["torrent_path"],
+                file_index=int(row["file_index"]),
+                file_name=row["file_name"],
+                full_path=row["full_path"] or "",
+                tmp_dir=tmp_dir,
+                magnet=row["magnet"] or "",
+                info_hash=ih,
+            )
+            new_total = matched_size if matched_size > 0 else int(row["total_length"] or 0)
+            with _get_conn() as conn:
+                conn.execute(
+                    """
+                    UPDATE download_tasks
+                    SET gid = ?, tmp_dir = ?, stage = ?, status = 'downloading', total_length = ?, error = ''
+                    WHERE gid = ?
+                    """,
+                    (new_gid, str(tmp_dir), stage, new_total, row["gid"]),
+                )
+                conn.commit()
+            if ih:
+                started_hashes.add(ih)
+            promoted_any = True
+            log.info(
+                f"Minerva: promoted queued task {row['gid']} -> {new_gid} ({row['file_name']})"
+            )
+        except Exception as exc:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            with _get_conn() as conn:
+                conn.execute(
+                    "UPDATE download_tasks SET status = 'error', error = ? WHERE gid = ?",
+                    (str(exc), row["gid"]),
+                )
+                conn.commit()
+            promoted_any = True
+            log.error(f"Minerva: failed to promote queued task {row['gid']}: {exc}")
+
+    return promoted_any
+
+
 async def sync_and_list_tasks(platform_folder: str = "") -> dict[str, Any]:
     aria2_ok = True
     aria2_map: dict[str, dict[str, Any]] = {}
@@ -1582,6 +2022,9 @@ async def sync_and_list_tasks(platform_folder: str = "") -> dict[str, Any]:
             }
         )
 
+    if aria2_ok and await _promote_queued_tasks():
+        return await sync_and_list_tasks(platform_folder)
+
     return {"aria2_connected": aria2_ok, "tasks": tasks_out}
 
 
@@ -1613,17 +2056,26 @@ async def cancel_task(gid: str) -> bool:
         if not row:
             return False
 
-    try:
-        await aria2_client.force_remove(gid)
-    except Aria2Error:
-        pass
-    try:
-        await aria2_client.remove_download_result(gid)
-    except Aria2Error:
-        pass
+    is_queued = gid.startswith("queued-") or row["status"] == "queued"
+    if not is_queued:
+        try:
+            await aria2_client.force_remove(gid)
+        except Aria2Error:
+            pass
+        try:
+            await aria2_client.remove_download_result(gid)
+        except Aria2Error:
+            pass
+        if row["tmp_dir"]:
+            shutil.rmtree(Path(row["tmp_dir"]), ignore_errors=True)
 
-    shutil.rmtree(Path(row["tmp_dir"]), ignore_errors=True)
     with _get_conn() as conn:
         conn.execute("DELETE FROM download_tasks WHERE gid = ?", (gid,))
         conn.commit()
+
+    if not is_queued:
+        try:
+            await _promote_queued_tasks()
+        except Exception as exc:
+            log.warning(f"Minerva: promote after cancel failed: {exc}")
     return True

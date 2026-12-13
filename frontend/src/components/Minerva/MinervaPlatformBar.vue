@@ -61,50 +61,128 @@ const PLATFORM_ALIASES: Record<string, string[]> = {
   gba: ["game boy advance", "gba"],
   gbc: ["game boy color", "gbc"],
   gb: ["game boy"],
-  nes: ["nintendo entertainment system", "famicom"],
-  famicom: ["famicom", "nintendo entertainment system"],
-  snes: ["super nintendo", "super famicom", "snes"],
-  sfc: ["super famicom", "super nintendo"],
+  nes: ["nintendo entertainment system"],
+  famicom: ["nintendo entertainment system", "family computer"],
+  fds: ["family computer disk system"],
+  snes: ["super nintendo", "super famicom"],
+  sfc: ["super nintendo", "super famicom"],
+  sfam: ["super nintendo", "super famicom"],
   n64: ["nintendo 64"],
+  "64dd": ["nintendo 64dd"],
+  n64dd: ["nintendo 64dd"],
   ngc: ["gamecube"],
   gc: ["gamecube"],
+  gamecube: ["gamecube"],
   nds: ["nintendo ds"],
+  "nintendo-ds": ["nintendo ds"],
+  "nintendo-dsi": ["nintendo dsi"],
+  dsi: ["nintendo dsi"],
   "3ds": ["nintendo 3ds"],
+  "nintendo-3ds": ["nintendo 3ds"],
+  "new-nintendo-3ds": ["new nintendo 3ds"],
   switch: ["nintendo switch"],
-  wii: ["nintendo - wii", "wii"],
+  wii: ["nintendo - wii"],
   "wii u": ["wii u"],
+  "wii-u": ["wii u"],
   wiiu: ["wii u"],
   vb: ["virtual boy"],
-  psx: ["playstation", "ps1"],
-  ps1: ["playstation"],
+  virtualboy: ["virtual boy"],
+  "g-and-w": ["game & watch"],
+  gameandwatch: ["game & watch"],
+  psx: ["sony - playstation"],
+  ps1: ["sony - playstation"],
   ps2: ["playstation 2"],
   ps3: ["playstation 3"],
-  psp: ["playstation portable", "psp"],
-  psvita: ["playstation vita", "ps vita"],
+  psp: ["playstation portable"],
+  psvita: ["playstation vita"],
   genesis: ["mega drive", "genesis"],
   md: ["mega drive", "genesis"],
   megadrive: ["mega drive", "genesis"],
   sms: ["master system"],
+  sg1000: ["sg-1000"],
+  "sg-1000": ["sg-1000"],
+  segacd: ["mega cd", "sega cd"],
+  segacd32: ["mega cd", "sega cd"],
+  "sega-cd": ["mega cd", "sega cd"],
+  sega32: ["sega - 32x"],
+  sega32x: ["sega - 32x"],
+  "32x": ["sega - 32x"],
   gg: ["game gear"],
+  gamegear: ["game gear"],
   saturn: ["saturn"],
   dc: ["dreamcast"],
   dreamcast: ["dreamcast"],
-  pce: ["pc engine", "turbografx"],
-  tg16: ["turbografx", "pc engine"],
+  pce: ["pc engine - turbografx-16"],
+  tg16: ["pc engine - turbografx-16"],
+  turbografx16: ["pc engine - turbografx-16"],
+  "turbografx-cd": ["pc engine cd", "turbografx cd"],
+  pcecd: ["pc engine cd", "turbografx cd"],
+  supergrafx: ["supergrafx"],
+  "pc-fx": ["pc-fx"],
+  pcfx: ["pc-fx"],
+  "pc-8800-series": ["nec - pc-88"],
+  "pc-9800-series": ["nec - pc-98"],
   neogeo: ["neo geo", "neogeo"],
-  ngp: ["neo geo pocket"],
-  ngpc: ["neo geo pocket color"],
+  neogeoaes: ["darksoft neo geo", "finalburn neo arcade"],
+  neogeomvs: ["darksoft neo geo", "finalburn neo arcade"],
+  neogeocd: ["neo geo cd"],
+  "neo-geo-cd": ["neo geo cd"],
+  ngp: ["neogeo pocket", "neo geo pocket", "finalburn neo ngp"],
+  "neo-geo-pocket": ["neogeo pocket", "neo geo pocket"],
+  ngpc: ["neogeo pocket color", "neo geo pocket color"],
+  "neo-geo-pocket-color": ["neogeo pocket color", "neo geo pocket color"],
+  cps1: ["finalburn neo arcade", "mame roms"],
+  cps2: ["darksoft cps2", "finalburn neo arcade"],
+  cps3: ["darksoft cps3", "play system iii"],
+  channelf: ["fairchild - channel f", "finalburn neo channelf"],
+  fairchild: ["fairchild - channel f"],
+  naomi: ["sega - naomi", "naomi"],
+  dos: ["total dos collection games", "ibm - pc and compatibles"],
+  msdos: ["total dos collection games"],
+  "pc-dos": ["total dos collection games"],
+  teknoparrot: ["teknoparrot"],
   ws: ["wonderswan"],
+  wonderswan: ["wonderswan"],
   wsc: ["wonderswan color"],
-  atari2600: ["atari - 2600"],
-  atari7800: ["atari - 7800"],
-  lynx: ["lynx"],
-  jaguar: ["jaguar"],
-  arcade: ["arcade", "mame", "fbneo"],
-  fbneo: ["fbneo", "finalburn"],
-  mame: ["mame"],
-  igs: ["polygame master", "igs pgm"],
+  "wonderswan-color": ["wonderswan color"],
+  atari2600: ["atari 2600"],
+  atari5200: ["atari 5200"],
+  atari7800: ["atari 7800"],
+  atari8bit: ["atari - 8-bit family"],
+  atari800: ["atari - 8-bit family"],
+  "atari-st": ["atari st"],
+  atarist: ["atari st"],
+  lynx: ["atari lynx"],
+  jaguar: ["atari jaguar"],
+  "atari-jaguar-cd": ["jaguar cd"],
+  jaguarcd: ["jaguar cd"],
+  c64: ["commodore 64"],
+  "c-plus-4": ["commodore - plus-4"],
+  "vic-20": ["vic-20"],
+  amiga: ["commodore - amiga"],
+  "amiga-cd": ["amiga cd"],
+  "amiga-cd32": ["amiga cd32"],
+  "commodore-cdtv": ["amiga cdtv"],
+  msx: ["microsoft - msx", "finalburn neo msx"],
+  msx2: ["microsoft - msx2"],
+  zxs: ["zx spectrum"],
+  xbox: ["microsoft - xbox"],
+  xbox360: ["xbox 360"],
+  ngage: ["n-gage"],
+  "n-gage": ["n-gage"],
+  "mega-duck-slash-cougar-boy": ["mega duck"],
+  "philips-cd-i": ["philips - cd-i"],
+  cdi: ["philips - cd-i"],
+  mac: ["apple - macintosh"],
+  arcade: ["finalburn neo arcade", "mame roms (non-merged)", "mame roms (merged)", "redump arcade"],
+  fbneo: ["finalburn neo"],
+  mame: ["mame roms", "mame chds"],
+  "mame-advmame": ["mame roms"],
+  hbmame: ["hbmame"],
+  igs: ["polygame master", "igs pgm", "finalburn neo arcade"],
 };
+
+const STOP_WORDS = new Set(["and", "the", "for", "with", "system", "series"]);
 
 function tokenizeWords(val: string): string[] {
   return val
@@ -112,7 +190,15 @@ function tokenizeWords(val: string): string[] {
     .replace(/[^a-z0-9]+/g, " ")
     .trim()
     .split(/\s+/)
-    .filter((w) => w.length >= 2);
+    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+}
+
+function hasWordMatch(hay: string, token: string): boolean {
+  if (token.length <= 3) {
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(hay);
+  }
+  return hay.includes(token);
 }
 
 function isExcludedPack(item: MinervaCatalogItem): boolean {
@@ -131,7 +217,26 @@ function isExcludedPack(item: MinervaCatalogItem): boolean {
     hay.includes("dsvision") ||
     hay.includes("hard drives") ||
     hay.includes("bios") ||
-    hay.includes("firmware")
+    hay.includes("firmware") ||
+    hay.includes("disc keys") ||
+    hay.includes("sbi subchannels") ||
+    hay.includes("- gdi files") ||
+    hay.includes("gameshark") ||
+    hay.includes("npdp carts") ||
+    hay.includes("memory card") ||
+    hay.includes("visual memory unit") ||
+    hay.includes("starlight fun center") ||
+    hay.includes("kiosk video") ||
+    hay.includes("(video)") ||
+    hay.includes("(e-reader)") ||
+    hay.includes("amiibo") ||
+    hay.includes("wallpapers") ||
+    hay.includes("sdks") ||
+    hay.includes("rollback ") ||
+    hay.includes("bios-devices") ||
+    hay.includes("mame extras") ||
+    hay.includes("mame multimedia") ||
+    hay.includes("reference sets")
   ) {
     return true;
   }
@@ -146,6 +251,59 @@ function packBadgeText(item: MinervaCatalogItem): string {
   return "可玩 ROM";
 }
 
+function aliasMatchesHay(term: string, hay: string): boolean {
+  if (!hay.includes(term)) return false;
+  if (
+    term === "game boy" &&
+    (hay.includes("advance") || hay.includes("color"))
+  ) {
+    return false;
+  }
+  if (
+    term === "sony - playstation" &&
+    (hay.includes("playstation 2") ||
+      hay.includes("playstation 3") ||
+      hay.includes("portable") ||
+      hay.includes("vita"))
+  ) {
+    return false;
+  }
+  if (
+    (term === "neo geo pocket" || term === "neogeo pocket") &&
+    (hay.includes("neo geo pocket color") || hay.includes("neogeo pocket color"))
+  ) {
+    return false;
+  }
+  if (term === "nintendo - wii" && hay.includes("wii u")) {
+    return false;
+  }
+  if (term === "nintendo ds" && hay.includes("nintendo dsi")) {
+    return false;
+  }
+  if (term === "nintendo 64" && hay.includes("nintendo 64dd")) {
+    return false;
+  }
+  if (term === "wonderswan" && hay.includes("wonderswan color")) {
+    return false;
+  }
+  if (term === "atari jaguar" && hay.includes("jaguar cd")) {
+    return false;
+  }
+  if (term === "commodore - amiga" && hay.includes("amiga cd")) {
+    return false;
+  }
+  if (term === "amiga cd" && (hay.includes("amiga cd32") || hay.includes("amiga cdtv"))) {
+    return false;
+  }
+  if (term === "microsoft - msx" && hay.includes("msx2")) {
+    return false;
+  }
+  if (term === "microsoft - xbox" && hay.includes("xbox 360")) {
+    return false;
+  }
+  return true;
+}
+
 const allMatchingPacks = computed(() => {
   const keys = [
     props.platform.fs_slug,
@@ -157,13 +315,14 @@ const allMatchingPacks = computed(() => {
     .filter((k): k is string => Boolean(k));
 
   const aliasTerms = new Set<string>();
-  const wordTokens = new Set<string>();
+  const keyTokenSets: string[][] = [];
   for (const k of keys) {
     const aliases = PLATFORM_ALIASES[k];
     if (aliases) {
       for (const a of aliases) aliasTerms.add(a);
     } else {
-      for (const w of tokenizeWords(k)) wordTokens.add(w);
+      const toks = tokenizeWords(k);
+      if (toks.length > 0) keyTokenSets.push(toks);
     }
   }
 
@@ -172,33 +331,12 @@ const allMatchingPacks = computed(() => {
       const hay = `${item.group_name} ${item.name}`.toLowerCase();
       if (hay.includes("source code -")) return false;
       for (const term of aliasTerms) {
-        if (hay.includes(term)) {
-          if (
-            term === "game boy" &&
-            (hay.includes("advance") || hay.includes("color"))
-          ) {
-            continue;
-          }
-          if (
-            term === "playstation" &&
-            (hay.includes("playstation 2") ||
-              hay.includes("playstation 3") ||
-              hay.includes("portable") ||
-              hay.includes("vita"))
-          ) {
-            continue;
-          }
-          if (
-            term === "neo geo pocket" &&
-            hay.includes("neo geo pocket color")
-          ) {
-            continue;
-          }
-          return true;
-        }
+        if (aliasMatchesHay(term, hay)) return true;
       }
-      if (aliasTerms.size === 0 && wordTokens.size > 0) {
-        return [...wordTokens].every((t) => hay.includes(t));
+      if (aliasTerms.size === 0 && keyTokenSets.length > 0) {
+        return keyTokenSets.some((toks) =>
+          toks.every((t) => hasWordMatch(hay, t)),
+        );
       }
       return false;
     })
@@ -234,6 +372,7 @@ const visibleTasks = computed(() => {
       t.platform_folder.toLowerCase() === slug &&
       (t.status === "downloading" ||
         t.status === "paused" ||
+        t.status === "queued" ||
         t.status === "error"),
   );
 });
@@ -581,15 +720,30 @@ onUnmounted(() => {
                 {{ task.connections }} (Seeds: {{ task.num_seeders }}) · 剩餘
                 {{ formatEta(task.eta_seconds) }}
               </template>
+              <template v-else-if="task.status === 'queued'">
+                · 同種子包已有下載中任務，排隊等待自動接續
+              </template>
               <template v-else-if="task.error"> · {{ task.error }}</template>
             </span>
           </div>
           <div class="r-minerva-bar__task-actions">
             <RChip
-              :color="task.status === 'error' ? 'error' : 'primary'"
+              :color="
+                task.status === 'error'
+                  ? 'error'
+                  : task.status === 'queued'
+                    ? 'warning'
+                    : 'primary'
+              "
               size="sm"
             >
-              {{ task.status === "error" ? "失敗" : `${task.progress_pct}%` }}
+              {{
+                task.status === "error"
+                  ? "失敗"
+                  : task.status === "queued"
+                    ? "排隊中"
+                    : `${task.progress_pct}%`
+              }}
             </RChip>
             <RButton
               v-if="task.status === 'downloading'"

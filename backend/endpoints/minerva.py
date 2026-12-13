@@ -42,6 +42,8 @@ class SyncLibraryPayload(BaseModel):
 
 class BatchRenameZhPayload(BaseModel):
     names: dict[str, str] = Field(default_factory=dict)
+    aliases: dict[str, list[str]] = Field(default_factory=dict)
+    preserve_original: bool = Field(default=True)
     platform_id: int | None = Field(default=None, ge=1)
 
 
@@ -302,6 +304,8 @@ async def batch_rename_roms_zh(request: Request, payload: BatchRenameZhPayload):
     return minerva_handler.batch_rename_roms_zh(
         names=payload.names,
         platform_id=payload.platform_id,
+        aliases=payload.aliases,
+        preserve_original=payload.preserve_original,
     )
 
 
