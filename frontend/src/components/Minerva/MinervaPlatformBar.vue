@@ -665,6 +665,9 @@ onUnmounted(() => {
       <div class="r-minerva-bar__label">
         <RIcon name="mdi-cloud-outline" :size="16" />
         <span>Minerva 雲端清單</span>
+        <span class="r-minerva-bar__count">
+          ({{ syncedPaths.length > 0 ? `已啟用 ${syncedPaths.length} / ` : "" }}共 {{ matchingPacks.length }} 項)
+        </span>
       </div>
 
       <div class="r-minerva-bar__chips">
@@ -847,9 +850,9 @@ onUnmounted(() => {
 
 .r-minerva-bar__row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
 }
 
 .r-minerva-bar__label {
@@ -860,6 +863,11 @@ onUnmounted(() => {
   font-weight: 600;
   color: var(--r-color-on-surface-variant);
   white-space: nowrap;
+}
+
+.r-minerva-bar__count {
+  font-weight: 400;
+  opacity: 0.78;
 }
 
 .r-minerva-bar__chips {

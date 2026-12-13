@@ -18,6 +18,7 @@ interface TwSyncStatus {
   phase: string;
   current: number;
   total: number;
+  current_source?: string;
   updated: number;
   skipped: number;
   dictionary_entries: number;
@@ -53,7 +54,7 @@ const twSyncPct = computed(() => {
   const s = twSyncStatus.value;
   if (!s) return 0;
   if (s.phase === "done") return 100;
-  if (s.phase === "fetching_dict" || !s.total) return 10;
+  if (!s.total) return s.phase === "fetching_dict" ? 5 : 10;
   return Math.min(99, Math.round((s.current / s.total) * 100));
 });
 
@@ -61,7 +62,10 @@ const twSyncText = computed(() => {
   const s = twSyncStatus.value;
   if (!s) return "";
   if (s.phase === "fetching_dict") {
-    return "正在逐一比對各平台 CSV 雜湊 (SHA) 與來源異動...";
+    if (s.total > 0) {
+      return `正在檢查來源 (${s.current} / ${s.total})：${s.current_source || "準備中..."}`;
+    }
+    return "正在取得各平台 CSV 清單並準備比對...";
   }
   if (s.phase === "matching") {
     return `正在寫入遊戲中文別名：${s.current.toLocaleString()} / ${s.total.toLocaleString()}（已更新 ${s.updated.toLocaleString()} 款，對照庫 ${s.dictionary_entries.toLocaleString()} 筆）`;

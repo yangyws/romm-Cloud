@@ -73,9 +73,10 @@ const canScan = useCan("library.scan");
 const canDownload = useCan("rom.download");
 
 // ── Tabs ─────────────────────────────────────────────────────────
-type TabId = "library" | "firmware" | "settings" | "memory-cards";
+type TabId = "library" | "minerva" | "firmware" | "settings" | "memory-cards";
 const TAB_IDS: readonly TabId[] = [
   "library",
+  "minerva",
   "firmware",
   "settings",
   "memory-cards",
@@ -93,6 +94,7 @@ const tab = useRouteQueryParam("tab", "library", TAB_IDS);
 
 const tabs = computed<RTabNavItem[]>(() => [
   { id: "library", label: t("common.library") },
+  { id: "minerva", label: "Minerva 雲端清單" },
   { id: "firmware", label: t("platform.firmware-bios") },
   ...(memoryCardEmulator.value
     ? [{ id: "memory-cards", label: t("play.memory-cards") }]
@@ -495,11 +497,6 @@ async function onDelete() {
         @random="onRandomGame"
         @download="onDownload"
       />
-      <MinervaPlatformBar
-        v-if="currentPlatform"
-        :platform="currentPlatform"
-        @synced="onMinervaSynced"
-      />
     </template>
   </GalleryShell>
 
@@ -529,7 +526,12 @@ async function onDelete() {
       />
     </template>
     <template v-if="currentPlatform">
-      <FirmwareTab v-if="tab === 'firmware'" :platform="currentPlatform" />
+      <MinervaPlatformBar
+        v-if="tab === 'minerva'"
+        :platform="currentPlatform"
+        @synced="onMinervaSynced"
+      />
+      <FirmwareTab v-else-if="tab === 'firmware'" :platform="currentPlatform" />
       <MemoryCardManager
         v-else-if="tab === 'memory-cards' && memoryCardEmulator"
         :emulator="memoryCardEmulator"

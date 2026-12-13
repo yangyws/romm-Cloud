@@ -2581,6 +2581,7 @@ async def _ensure_tw_mapping_cache_with_meta(
     force_refresh: bool = False,
     check_source_update: bool = False,
     platform_id: int | None = None,
+    source_progress_cb: Any = None,
 ) -> tuple[dict[str, str], dict[str, list[str]], dict[str, Any]]:
     """Load per-platform or full zh-TW mapping, checking per-file SHA/ETag when requested."""
     platform_label, target_csvs, target_tdb_urls = await asyncio.to_thread(
@@ -2699,8 +2700,17 @@ async def _ensure_tw_mapping_cache_with_meta(
                         if c.lower() in by_lower
                     ]
 
+                total_sources_count = len(selected_csv_infos) + len(target_tdb_urls)
+                source_step = 0
                 for info in selected_csv_infos:
                     cname = info["name"]
+                    source_step += 1
+                    if source_progress_cb is not None:
+                        source_progress_cb(
+                            source_step,
+                            total_sources_count,
+                            cname.removesuffix(".csv"),
+                        )
                     csha = info["sha"]
                     dl_url = info["download_url"]
                     matched_csv_names.append(cname)
@@ -2768,8 +2778,17 @@ async def _ensure_tw_mapping_cache_with_meta(
                 log.warning(f"Minerva: failed fetching yingw/rom-name-cn: {exc}")
 
         # 2. Check GameTDB per-platform ZIPs via ETag / Last-Modified
+        tdb_total = max(
+            len(target_tdb_urls),
+            locals().get("total_sources_count", len(target_tdb_urls)),
+        )
+        tdb_step = locals().get("source_step", 0)
         for zurl in target_tdb_urls:
-            checked_sources.append(zurl.rsplit("/", 1)[-1])
+            zname = zurl.rsplit("/", 1)[-1]
+            tdb_step += 1
+            if source_progress_cb is not None:
+                source_progress_cb(tdb_step, tdb_total, f"GameTDB ({zname})")
+            checked_sources.append(zname)
             prev = sources.get(zurl) or {}
             need_download = force_refresh or not prev or prev.get("mapping") is None
             remote_etag = ""
@@ -2867,6 +2886,7 @@ _zh_sync_state: dict[str, Any] = {
     "phase": "idle",
     "current": 0,
     "total": 0,
+    "current_source": "",
     "updated": 0,
     "skipped": 0,
     "dictionary_entries": 0,
@@ -2918,6 +2938,7 @@ async def _run_sync_tw_names_job(
                 "phase": "fetching_dict",
                 "current": 0,
                 "total": 0,
+                "current_source": "",
                 "updated": 0,
                 "skipped": 0,
                 "dictionary_entries": 0,
@@ -2932,10 +2953,17 @@ async def _run_sync_tw_names_job(
                 "error": "",
             }
         )
+
+        def _on_source_progress(cur: int, tot: int, src_name: str) -> None:
+            _zh_sync_state["current"] = cur
+            _zh_sync_state["total"] = tot
+            _zh_sync_state["current_source"] = src_name
+
         tw_map, cross_aliases, meta = await _ensure_tw_mapping_cache_with_meta(
             force_refresh=force_refresh,
             check_source_update=check_update,
             platform_id=platform_id,
+            source_progress_cb=_on_source_progress,
         )
         _zh_sync_state["dictionary_entries"] = len(tw_map)
         _zh_sync_state["source_pushed_at"] = meta.get("source_pushed_at", "")
