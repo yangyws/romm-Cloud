@@ -1227,6 +1227,69 @@ def _relative_fs_path(platform_fs_slug: str) -> str:
     return platform_fs_slug
 
 
+MINERVA_IDENTITY_PROVIDER = 99
+
+
+def _canonical_group_id(title: str) -> str:
+    """Build a language-independent <=100-char group key for RomIdentityKey."""
+    cleaned = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", title or "").strip().lower()
+    norm = re.sub(r"[^a-z0-9\u4e00-\u9fff\u3040-\u30ff]+", "", cleaned)
+    if not norm:
+        return ""
+    if len(norm) <= 92:
+        return f"minerva:{norm}"
+    return f"minerva:{hashlib.sha1(norm.encode('utf-8')).hexdigest()}"
+
+
+def _sync_minerva_sibling_groups(
+    session: Any,
+    platform_id: int,
+    rom_key_pairs: list[tuple[int, str]],
+) -> None:
+    """Upsert provider=99 RomIdentityKey rows and regroup RomSiblingGroup in-place."""
+    from sqlalchemy import select
+    from handler.database import sibling_groups
+    from models.rom import RomIdentityKey
+
+    if not rom_key_pairs:
+        return
+
+    rom_ids = [rid for rid, _ in rom_key_pairs]
+    existing_keys = {
+        row.rom_id: row
+        for row in session.scalars(
+            select(RomIdentityKey).where(
+                RomIdentityKey.provider == MINERVA_IDENTITY_PROVIDER,
+                RomIdentityKey.platform_id == platform_id,
+                RomIdentityKey.rom_id.in_(rom_ids),
+            )
+        ).all()
+    }
+    changed_ids: list[int] = []
+    for rid, pkey in rom_key_pairs:
+        if not pkey:
+            continue
+        cur = existing_keys.get(rid)
+        if cur is not None:
+            if cur.provider_id == pkey:
+                continue
+            session.delete(cur)
+            session.flush()
+        session.add(
+            RomIdentityKey(
+                provider=MINERVA_IDENTITY_PROVIDER,
+                platform_id=platform_id,
+                provider_id=pkey,
+                rom_id=rid,
+            )
+        )
+        changed_ids.append(rid)
+
+    if changed_ids:
+        session.flush()
+        sibling_groups.regroup(session, changed_ids)
+
+
 def _extract_region_tags(file_name: str) -> list[str]:
     regions: list[str] = []
     for tag in ("USA", "Japan", "Europe", "Taiwan", "China", "Hong Kong", "Asia", "World"):
@@ -1317,6 +1380,26 @@ async def sync_catalog_to_library(
             session.flush()
         session.info[FILTER_VALUES_BUMP_KEY] = True
 
+        # Auto-group regional/revision variants of the same title in RomM's RomSiblingGroup
+        all_platform_roms = session.execute(
+            select(Rom.id, Rom.name, Rom.fs_name_no_tags, Rom.fs_name).where(
+                Rom.platform_id == platform.id
+            )
+        ).all()
+        buckets: dict[str, list[int]] = {}
+        for rid, rname, rnotags, rfsname in all_platform_roms:
+            key = _canonical_group_id(rnotags or rname or rfsname or "")
+            if key:
+                buckets.setdefault(key, []).append(rid)
+        multi_pairs = [
+            (rid, key)
+            for key, rids in buckets.items()
+            if len(rids) >= 2
+            for rid in rids
+        ]
+        if multi_pairs:
+            _sync_minerva_sibling_groups(session, platform.id, multi_pairs)
+
     with _get_conn() as conn:
         conn.execute(
             "INSERT OR IGNORE INTO synced_platform_paths (platform_id, path) VALUES (?, ?)",
@@ -1369,6 +1452,7 @@ def batch_rename_roms_zh(
     lower_aliases = {k.lower(): v for k, v in norm_aliases.items()}
     updated = 0
     skipped = 0
+    platform_group_pairs: dict[int, list[tuple[int, str]]] = {}
 
     with sync_session.begin() as session:
         stmt = select(Rom)
@@ -1443,6 +1527,24 @@ def batch_rename_roms_zh(
                 updated += 1
             else:
                 skipped += 1
+
+            # Also link cross-region variants (e.g. Rockman <-> Mega Man) in RomSiblingGroup
+            latin_candidates = [
+                c
+                for c in [rom.fs_name_no_tags or rom.name or "", *extra_aliases]
+                if c and not re.search(r"[\u4e00-\u9fff\u3040-\u30ff]", c)
+            ]
+            if len(latin_candidates) >= 2:
+                canon_keys = sorted(
+                    k for k in (_canonical_group_id(c) for c in latin_candidates) if k
+                )
+                if canon_keys:
+                    platform_group_pairs.setdefault(rom.platform_id, []).append(
+                        (rom.id, canon_keys[0])
+                    )
+
+        for pid, pairs in platform_group_pairs.items():
+            _sync_minerva_sibling_groups(session, pid, pairs)
 
         if updated > 0:
             session.info[FILTER_VALUES_BUMP_KEY] = True
