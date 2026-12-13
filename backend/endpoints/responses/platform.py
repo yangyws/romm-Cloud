@@ -1,4 +1,4 @@
-from pydantic import ConfigDict, Field, computed_field, field_validator
+from pydantic import ConfigDict, Field, field_validator, computed_field, field_validator
 
 from handler.metadata.platform_names import (
     platform_abbreviation,
@@ -27,6 +27,11 @@ class PlatformSchema(BaseModel):
     """The number of cloud-only (Minerva) roms on the platform."""
     cloud_size_bytes: int = 0
     """The total size in bytes of cloud-only roms on the platform."""
+
+    @field_validator("local_rom_count", "cloud_rom_count", "cloud_size_bytes", mode="before")
+    @classmethod
+    def _coerce_none_count(cls, v: int | None) -> int:
+        return 0 if v is None else v
     name: str
     igdb_slug: str | None
     moby_slug: str | None
