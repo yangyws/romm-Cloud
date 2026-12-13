@@ -61,6 +61,7 @@ export type PlatformSchema = {
      * The total size of the platform's roms on disk, in bytes.
      */
     fs_size_bytes: number;
+    cloud_size_bytes?: number;
     /**
      * True when no provider has matched the platform.
      */

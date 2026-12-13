@@ -23,6 +23,7 @@ import {
   usePlatformPlayable,
 } from "@/composables/usePlatformPlayable";
 import { RButton, RChip, RTabNav } from "@/lib";
+import { formatBytes } from "@/utils";
 import type { RTabNavItem } from "@/lib";
 import type { Platform } from "@/stores/platforms";
 import type { StatRow } from "@/types/stats";
@@ -102,7 +103,15 @@ const iconSize = computed(() => (xs.value ? 116 : 148));
       </div>
     </template>
 
-    <template v-if="tags.length || mode" #tags>
+    <template
+      v-if="
+        tags.length ||
+        mode ||
+        (platform.local_rom_count ?? 0) > 0 ||
+        (platform.cloud_rom_count ?? 0) > 0
+      "
+      #tags
+    >
       <RChip
         v-if="mode"
         size="small"
@@ -114,6 +123,24 @@ const iconSize = computed(() => (xs.value ? 116 : 148));
         :title="playTooltip(mode, emulator, streamLabel)"
       >
         {{ t("platform.playable") }}
+      </RChip>
+      <RChip
+        v-if="(platform.local_rom_count ?? 0) > 0"
+        size="small"
+        variant="translucent"
+        :rounded="20"
+        prepend-icon="mdi-harddisk"
+      >
+        NAS {{ platform.local_rom_count }} ({{ formatBytes(platform.fs_size_bytes) }})
+      </RChip>
+      <RChip
+        v-if="(platform.cloud_rom_count ?? 0) > 0"
+        size="small"
+        variant="translucent"
+        :rounded="20"
+        prepend-icon="mdi-cloud-outline"
+      >
+        雲端 {{ platform.cloud_rom_count }} ({{ formatBytes(platform.cloud_size_bytes ?? 0) }})
       </RChip>
       <RChip
         v-for="tag in tags"

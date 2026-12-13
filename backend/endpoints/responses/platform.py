@@ -25,6 +25,8 @@ class PlatformSchema(BaseModel):
     """The number of local/NAS roms on the platform."""
     cloud_rom_count: int = 0
     """The number of cloud-only (Minerva) roms on the platform."""
+    cloud_size_bytes: int = 0
+    """The total size in bytes of cloud-only roms on the platform."""
     name: str
     igdb_slug: str | None
     moby_slug: str | None

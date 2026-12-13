@@ -322,9 +322,12 @@ function onRowClick(e: MouseEvent, platformId: number): void {
         </div>
         <div class="r-plat-stats__size">
           <div class="r-plat-stats__size-value">
-            {{ formatBytes(Number(platform.fs_size_bytes)) }}
+            NAS {{ formatBytes(Number(platform.fs_size_bytes)) }}
           </div>
           <div class="r-plat-stats__size-pct">
+            <template v-if="(platform.cloud_size_bytes ?? 0) > 0">
+              雲端 {{ formatBytes(Number(platform.cloud_size_bytes)) }} ·
+            </template>
             {{ platformPercentage(platform.fs_size_bytes).toFixed(1) }}%
           </div>
         </div>
