@@ -51,6 +51,7 @@ import { useBackgroundArt } from "@/composables/useBackgroundArt";
 import { useCoverArt } from "@/composables/useCoverArt";
 import { useGallerySelectionInput } from "@/composables/useGallerySelectionInput";
 import { GAME_ACTIONS_KEY, useGameActions } from "@/composables/useGameActions";
+import { useUISettings } from "@/composables/useUISettings";
 import { useViewTransition } from "@/composables/useViewTransition";
 import RCheckbox from "@/lib/forms/RCheckbox/RCheckbox.vue";
 import RButton from "@/lib/primitives/RButton/RButton.vue";
@@ -58,6 +59,7 @@ import RIcon from "@/lib/primitives/RIcon/RIcon.vue";
 import RTooltip from "@/lib/structural/RTooltip/RTooltip.vue";
 import storeGallerySelection from "@/stores/gallerySelection";
 import type { SimpleRom } from "@/stores/roms";
+import { resolveRomDisplayTitle } from "@/utils/romTitle";
 
 defineOptions({ inheritAttrs: false });
 
@@ -177,7 +179,10 @@ const coverRef = ref<InstanceType<typeof GameCover> | null>(null);
 const isSynthetic = computed(() => !props.rom.id);
 
 const { t } = useI18n();
-const title = computed(() => props.rom.name || props.rom.fs_name_no_ext);
+const { preferChineseTitle } = useUISettings();
+const title = computed(() =>
+  resolveRomDisplayTitle(props.rom, preferChineseTitle.value),
+);
 const platformShort = computed(
   () => props.rom.platform_custom_name || props.rom.platform_display_name,
 );

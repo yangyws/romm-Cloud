@@ -1486,6 +1486,18 @@ async def sync_catalog_to_library(
         )
         conn.commit()
 
+    try:
+        tw_map, cross_aliases = await _ensure_tw_mapping_cache()
+        if tw_map or cross_aliases:
+            batch_rename_roms_zh(
+                tw_map,
+                platform_id=platform.id,
+                aliases=cross_aliases,
+                preserve_original=True,
+            )
+    except Exception as exc:
+        log.warning(f"Minerva: auto zh-TW alias sync skipped for platform {platform.id}: {exc}")
+
     start_cover_prefetch(platform.id)
 
     return {
@@ -2227,6 +2239,199 @@ async def resume_task(gid: str) -> dict[str, Any]:
         )
         conn.commit()
     return {"gid": gid, "status": "downloading"}
+
+
+_ZH_TW_CACHE_PATH = MINERVA_DIR / "zh_tw_mapping.json"
+_ZH_TW_CACHE_TTL = 7 * 24 * 3600
+
+
+def _clean_title_for_tw(raw: str) -> str:
+    return re.sub(r"\s*\([^)]*\)", "", raw).strip() or raw
+
+
+def _to_tw_text(text: str, converter: Any | None) -> str:
+    if not text or converter is None:
+        return text
+    try:
+        return converter.convert(text)
+    except Exception:
+        return text
+
+
+async def _ensure_tw_mapping_cache(
+    force_refresh: bool = False,
+) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """Load cached zh-TW + cross-region mapping, fetching yingw/rom-name-cn + GameTDB when stale."""
+    import csv
+    import io
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    if not force_refresh and _ZH_TW_CACHE_PATH.is_file():
+        age = time.time() - _ZH_TW_CACHE_PATH.stat().st_mtime
+        if age < _ZH_TW_CACHE_TTL:
+            try:
+                cached = json.loads(_ZH_TW_CACHE_PATH.read_text(encoding="utf-8"))
+                return cached.get("mapping", {}), cached.get("aliases", {})
+            except Exception:
+                pass
+
+    converter = None
+    try:
+        import opencc  # type: ignore[import-not-found]
+        try:
+            converter = opencc.OpenCC("s2twp")
+        except Exception:
+            converter = opencc.OpenCC("s2t")
+    except Exception:
+        converter = None
+
+    mapping: dict[str, str] = {}
+    tw_to_en_titles: dict[str, list[str]] = {}
+    cross_aliases: dict[str, list[str]] = {}
+
+    async with httpx2.AsyncClient(timeout=25.0, follow_redirects=True) as client:
+        try:
+            resp = await client.get(
+                "https://api.github.com/repos/yingw/rom-name-cn/contents",
+                headers={
+                    "User-Agent": "RomM-ZH-Tool/1.0",
+                    "Accept": "application/vnd.github+json",
+                },
+            )
+            resp.raise_for_status()
+            items = resp.json()
+            csv_urls = [
+                str(it.get("download_url"))
+                for it in items
+                if isinstance(it, dict)
+                and str(it.get("name", "")).endswith(".csv")
+                and it.get("download_url")
+            ]
+            for dl_url in csv_urls:
+                try:
+                    r = await client.get(dl_url, headers={"User-Agent": "RomM-ZH-Tool/1.0"})
+                    r.raise_for_status()
+                    raw = r.content.decode("utf-8-sig", "replace")
+                    reader = csv.reader(raw.splitlines())
+                    header = next(reader, None)
+                    is_arcade_3col = bool(
+                        header and len(header) >= 3 and header[0].strip().lower() == "mame name"
+                    )
+                    for row in reader:
+                        if is_arcade_3col:
+                            if len(row) < 3:
+                                continue
+                            mame_key, en_name, cn_name = row[0].strip(), row[1].strip(), row[2].strip()
+                            if not cn_name:
+                                continue
+                            tw_name = _to_tw_text(cn_name, converter)
+                            if mame_key:
+                                mapping[mame_key] = tw_name
+                            if en_name:
+                                mapping[en_name] = tw_name
+                                no_tags = _clean_title_for_tw(en_name)
+                                if no_tags and no_tags not in mapping:
+                                    mapping[no_tags] = tw_name
+                                if no_tags:
+                                    lst = tw_to_en_titles.setdefault(tw_name, [])
+                                    if no_tags not in lst:
+                                        lst.append(no_tags)
+                            continue
+                        if len(row) < 2:
+                            continue
+                        en_name, cn_name = row[0].strip(), row[1].strip()
+                        if not en_name or not cn_name or en_name.lower() in {"name en", "en"}:
+                            continue
+                        tw_name = _to_tw_text(cn_name, converter)
+                        mapping[en_name] = tw_name
+                        no_tags = _clean_title_for_tw(en_name)
+                        if no_tags and no_tags not in mapping:
+                            mapping[no_tags] = tw_name
+                        if no_tags:
+                            lst = tw_to_en_titles.setdefault(tw_name, [])
+                            if no_tags not in lst:
+                                lst.append(no_tags)
+                except Exception as exc:
+                    log.debug(f"Minerva: skip rom-name-cn CSV {dl_url}: {exc}")
+        except Exception as exc:
+            log.warning(f"Minerva: failed fetching yingw/rom-name-cn: {exc}")
+
+        for k, tw_name in list(mapping.items()):
+            peers = tw_to_en_titles.get(tw_name, [])
+            if len(peers) > 1:
+                k_clean = _clean_title_for_tw(k)
+                others = [p for p in peers if p != k and p != k_clean][:8]
+                if others:
+                    cross_aliases[k] = others
+
+        tdb_urls = [
+            "https://www.gametdb.com/wiitdb.zip",
+            "https://www.gametdb.com/dstdb.zip",
+            "https://www.gametdb.com/3dstdb.zip",
+            "https://www.gametdb.com/switchtdb.zip",
+            "https://www.gametdb.com/wiiutdb.zip",
+        ]
+        for zurl in tdb_urls:
+            try:
+                r = await client.get(zurl, headers={"User-Agent": "RomM-ZH-Tool/1.0"})
+                r.raise_for_status()
+                with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+                    xml_names = [n for n in zf.namelist() if n.endswith(".xml")]
+                    if not xml_names:
+                        continue
+                    with zf.open(xml_names[0]) as xf:
+                        root = ET.parse(xf).getroot()
+                        for game in root.findall("game"):
+                            loc_titles: dict[str, str] = {}
+                            for loc in game.findall("locale"):
+                                lang = (loc.attrib.get("lang") or "").upper()
+                                t_el = loc.find("title")
+                                if t_el is not None and t_el.text and t_el.text.strip():
+                                    loc_titles[lang] = t_el.text.strip()
+                            tw_title = loc_titles.get("ZHTW") or loc_titles.get("ZHCN")
+                            if tw_title and "ZHTW" not in loc_titles:
+                                tw_title = _to_tw_text(tw_title, converter)
+                            all_titles = list(dict.fromkeys(loc_titles.values()))
+                            for code in ("EN", "US", "JA", "KO", "FR", "DE", "ES"):
+                                t = loc_titles.get(code)
+                                if not t:
+                                    continue
+                                if tw_title:
+                                    mapping.setdefault(t, tw_title)
+                                others = [x for x in all_titles if x != t][:8]
+                                if others:
+                                    cur = cross_aliases.setdefault(t, [])
+                                    for a in others:
+                                        if a not in cur:
+                                            cur.append(a)
+            except Exception as exc:
+                log.debug(f"Minerva: skip GameTDB {zurl}: {exc}")
+
+    if mapping or cross_aliases:
+        _ZH_TW_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _ZH_TW_CACHE_PATH.write_text(
+            json.dumps({"mapping": mapping, "aliases": cross_aliases}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    return mapping, cross_aliases
+
+
+async def sync_tw_names_from_open_source(
+    platform_id: int | None = None,
+    overwrite_name: bool = False,
+    force_refresh: bool = False,
+) -> dict[str, Any]:
+    """Fetch/use cached zh-TW + cross-region dictionary and apply to RomM library."""
+    tw_map, cross_aliases = await _ensure_tw_mapping_cache(force_refresh=force_refresh)
+    res = batch_rename_roms_zh(
+        tw_map,
+        platform_id=platform_id,
+        aliases=cross_aliases,
+        preserve_original=not overwrite_name,
+    )
+    res["dictionary_entries"] = len(tw_map)
+    return res
 
 
 async def cancel_task(gid: str) -> bool:

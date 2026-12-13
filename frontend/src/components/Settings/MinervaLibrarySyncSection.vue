@@ -52,6 +52,7 @@ const loading = ref(false);
 const syncing = ref(false);
 const clearing = ref(false);
 const initializingPlatforms = ref(false);
+const syncingTwNames = ref(false);
 const savingCloudConfig = ref(false);
 const showAdvancedRules = ref(false);
 const cloudEnabled = ref(false);
@@ -84,6 +85,25 @@ async function handleInitEmptyPlatforms() {
     snackbar.error(e?.response?.data?.detail || "初始化平台資料夾失敗");
   } finally {
     initializingPlatforms.value = false;
+  }
+}
+
+async function handleSyncTwNames() {
+  syncingTwNames.value = true;
+  try {
+    const { data } = await api.post<{
+      updated: number;
+      skipped: number;
+      dictionary_entries?: number;
+    }>("/minerva/library/sync-tw-names", null, { timeout: 120000 });
+    snackbar.success(
+      `繁體中文名稱同步完成：更新 ${data.updated} 款遊戲（對照庫 ${data.dictionary_entries ?? 0} 筆）`,
+    );
+  } catch (err: unknown) {
+    const e = err as { response?: { data?: { detail?: string } } };
+    snackbar.error(e?.response?.data?.detail || "繁體中文名稱同步失敗");
+  } finally {
+    syncingTwNames.value = false;
   }
 }
 const lastResult = ref<{
@@ -355,6 +375,15 @@ onMounted(() => {
       >
         <RIcon name="mdi-folder-plus-outline" />
         {{ initializingPlatforms ? "建立中..." : "一鍵建立所有空白資料夾平台" }}
+      </RButton>
+      <RButton
+        variant="tonal"
+        size="sm"
+        :disabled="syncingTwNames"
+        @click="handleSyncTwNames"
+      >
+        <RIcon name="mdi-translate" />
+        {{ syncingTwNames ? "同步繁體中文名稱中..." : "一鍵補齊所有現有遊戲中文名稱" }}
       </RButton>
     </div>
 

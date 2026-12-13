@@ -41,6 +41,7 @@ import storeAuth from "@/stores/auth";
 import storeRoms from "@/stores/roms";
 import { useStreamingStore } from "@/stores/streaming";
 import { toBrowserLocale } from "@/utils";
+import { resolveRomDisplayTitle } from "@/utils/romTitle";
 import {
   earnedAchievementKeys,
   raAchievementRows,
@@ -59,7 +60,7 @@ const authStore = storeAuth();
 const streamingStore = useStreamingStore();
 const currentRom = useRouteRom();
 const { toWebp } = useWebpSupport();
-const { showRecommendations } = useUISettings();
+const { showRecommendations, preferChineseTitle } = useUISettings();
 const { locale, t } = useI18n();
 const { smAndDown } = useBreakpoint();
 
@@ -138,7 +139,7 @@ watch(
 const title = computed(() => {
   const r = currentRom.value;
   if (!r) return "";
-  return r.name || r.fs_name_no_ext;
+  return resolveRomDisplayTitle(r, preferChineseTitle.value);
 });
 
 usePageTitle(() => title.value);

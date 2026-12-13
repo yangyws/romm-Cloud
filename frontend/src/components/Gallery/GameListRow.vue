@@ -24,8 +24,10 @@ import { useBackgroundArt } from "@/composables/useBackgroundArt";
 import { useBreakpoint } from "@/composables/useBreakpoint";
 import { useGallerySelectionInput } from "@/composables/useGallerySelectionInput";
 import { useStaggeredEntrance } from "@/composables/useStaggeredEntrance";
+import { useUISettings } from "@/composables/useUISettings";
 import { useViewTransition } from "@/composables/useViewTransition";
 import { toWebpUrl } from "@/composables/useWebpSupport";
+import { resolveRomDisplayTitle } from "@/utils/romTitle";
 import {
   RCheckbox,
   RChip,
@@ -124,8 +126,9 @@ const rom = computed<SimpleRom | null>(() => {
     : null;
 });
 
+const { preferChineseTitle } = useUISettings();
 const romName = computed(() =>
-  rom.value ? (rom.value.name ?? rom.value.fs_name_no_ext) : "",
+  rom.value ? resolveRomDisplayTitle(rom.value, preferChineseTitle.value) : "",
 );
 const isSelected = computed(() =>
   !isStatic.value && rom.value ? selection.isSelected(rom.value.id) : false,

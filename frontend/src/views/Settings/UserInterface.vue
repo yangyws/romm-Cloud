@@ -73,6 +73,7 @@ const {
   showLanguages,
   showStatus,
   showLogoTitle,
+  preferChineseTitle,
   disableAnimations,
   enableExperimentalCache,
   boxartStyle,
@@ -377,6 +378,11 @@ function onVirtualCollectionTypeChange(value: unknown) {
           v-model="showLogoTitle"
           :title="t('settings.show-logo-title')"
           :description="t('settings.show-logo-title-desc')"
+        />
+        <SettingsToggleRow
+          v-model="preferChineseTitle"
+          :title="t('settings.prefer-chinese-title')"
+          :description="t('settings.prefer-chinese-title-desc')"
         />
         <SettingsToggleRow
           v-model="disableAnimations"

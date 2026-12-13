@@ -451,6 +451,8 @@
   "show-languages-desc": "在游戏库中显示语言标识",
   "show-logo-title": "以徽标作为标题",
   "show-logo-title-desc": "如已抓取徽标，在游戏页面上显示游戏徽标而非游戏名称",
+  "prefer-chinese-title": "优先显示中文游戏名称",
+  "prefer-chinese-title-desc": "若游戏具有中文别名，优先在卡片与详情页显示中文名称",
   "show-platforms": "显示平台",
   "show-platforms-desc": "在主页上显示平台部分",
   "show-recently-added": "显示最近添加的 Rom 文件",

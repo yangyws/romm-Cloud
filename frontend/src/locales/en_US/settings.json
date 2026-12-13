@@ -451,6 +451,8 @@
   "show-languages-desc": "Show language flags in the gallery",
   "show-logo-title": "Show logo as title",
   "show-logo-title-desc": "Show the game's logo in place of its name on game pages, when one was scraped",
+  "prefer-chinese-title": "Prefer Chinese game titles",
+  "prefer-chinese-title-desc": "Display Chinese alternative names on game cards and detail pages when available",
   "show-platforms": "Show platforms",
   "show-platforms-desc": "Show platforms section at the home page",
   "show-recently-added": "Show recently added ROMs",

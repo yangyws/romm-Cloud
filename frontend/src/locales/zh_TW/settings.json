@@ -451,6 +451,8 @@
   "show-languages-desc": "在遊戲庫中顯示語言標示",
   "show-logo-title": "以標誌作為標題",
   "show-logo-title-desc": "如已抓取標誌，在遊戲頁面上顯示遊戲標誌而非遊戲名稱",
+  "prefer-chinese-title": "優先顯示中文遊戲名稱",
+  "prefer-chinese-title-desc": "若遊戲具有中文別名（由對照表或掃描取得），優先於卡片與詳情頁顯示中文名稱",
   "show-platforms": "顯示平台",
   "show-platforms-desc": "在首頁上顯示平台",
   "show-recently-added": "顯示最近新增的 Rom",

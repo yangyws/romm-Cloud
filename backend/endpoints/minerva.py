@@ -340,6 +340,20 @@ async def batch_rename_roms_zh(request: Request, payload: BatchRenameZhPayload):
     )
 
 
+@protected_route(router.post, "/library/sync-tw-names", [Scope.ROMS_WRITE])
+async def sync_tw_names(
+    request: Request,
+    platform_id: int | None = None,
+    overwrite_name: bool = False,
+    force_refresh: bool = False,
+):
+    return await minerva_handler.sync_tw_names_from_open_source(
+        platform_id=platform_id,
+        overwrite_name=overwrite_name,
+        force_refresh=force_refresh,
+    )
+
+
 @protected_route(router.post, "/download-rom/{rom_id}", [Scope.ROMS_WRITE])
 async def download_rom_by_id(request: Request, rom_id: int):
     try:
