@@ -1585,12 +1585,21 @@ def batch_rename_roms_zh(
 
             changed = False
             manual = dict(rom.manual_metadata or {})
-            existing_alts = [
+            raw_alts = [
                 str(a).strip()
                 for a in (manual.get("alternative_names") or [])
                 if str(a).strip()
             ]
-            seen_lower = {a.lower() for a in existing_alts}
+            tw_conv = _get_tw_converter()
+            existing_alts: list[str] = []
+            seen_lower: set[str] = set()
+            for a in raw_alts:
+                converted_a = _to_tw_text(a, tw_conv) if tw_conv is not None else a
+                if converted_a != a:
+                    changed = True
+                if converted_a and converted_a.lower() not in seen_lower:
+                    seen_lower.add(converted_a.lower())
+                    existing_alts.append(converted_a)
             merged_alts = list(existing_alts)
 
             def _add_alt(val: str) -> None:
@@ -2264,13 +2273,86 @@ def _clean_title_for_tw(raw: str) -> str:
     return re.sub(r"\s*\([^)]*\)", "", raw).strip() or raw
 
 
-def _to_tw_text(text: str, converter: Any | None) -> str:
-    if not text or converter is None:
-        return text
+_TW_GAME_GLOSSARY: tuple[tuple[str, str], ...] = (
+    ("口袋妖怪", "寶可夢"),
+    ("精靈寶可夢", "寶可夢"),
+    ("神奇寶貝", "寶可夢"),
+    ("塞爾達", "薩爾達"),
+    ("馬力歐", "瑪利歐"),
+    ("馬里奧", "瑪利歐"),
+    ("路易吉", "路易吉"),
+    ("森喜剛", "咚奇剛"),
+    ("大金剛", "咚奇剛"),
+    ("瓦力歐", "瓦利歐"),
+    ("瓦里奧", "瓦利歐"),
+    ("瓦路易吉", "瓦路易吉"),
+    ("密特羅德", "銀河戰士"),
+    ("火焰之紋章", "聖火降魔錄"),
+    ("火焰紋章", "聖火降魔錄"),
+    ("動物之森", "動物森友會"),
+    ("斯普拉遁", "斯普拉遁"),
+    ("噴射戰士", "斯普拉遁"),
+    ("異度之刃", "異度神劍"),
+    ("獵天使魔女", "魔兵驚天錄"),
+    ("怪物獵人", "魔物獵人"),
+    ("生化危機", "惡靈古堡"),
+    ("寂靜嶺", "沉默之丘"),
+    ("合金裝備", "潛龍諜影"),
+    ("鬼泣", "惡魔獵人"),
+    ("街頭霸王", "快打旋風"),
+    ("拳皇", "格鬥天王"),
+    ("侍魂", "侍魂"),
+    ("忍者龍劍傳", "忍者外傳"),
+    ("索尼克", "音速小子"),
+    ("刺蝟索尼克", "音速小子"),
+    ("古惑狼", "袋狼"),
+    ("瑞奇與叮噹", "拉捷特與克拉克"),
+    ("神秘海域", "秘境探險"),
+    ("對馬島之魂", "對馬戰鬼"),
+    ("使命召喚", "決勝時刻"),
+    ("戰地風雲", "戰地風雲"),
+    ("極品飛車", "極速快感"),
+    ("實況足球", "世界足球競賽"),
+    ("黑暗之魂", "黑暗靈魂"),
+    ("死細胞", "死亡細胞"),
+    ("八方旅人", "歧路旅人"),
+    ("勇者斗惡龍", "勇者鬥惡龍"),
+    ("最終幻想", "太空戰士"),
+)
+
+_TW_CONVERTER_CACHE: Any = False
+
+
+def _get_tw_converter() -> Any | None:
+    global _TW_CONVERTER_CACHE
+    if _TW_CONVERTER_CACHE is not False:
+        return _TW_CONVERTER_CACHE
+    conv = None
     try:
-        return converter.convert(text)
+        import opencc  # type: ignore[import-not-found]
+        try:
+            conv = opencc.OpenCC("s2twp")
+        except Exception:
+            conv = opencc.OpenCC("s2t")
     except Exception:
+        conv = None
+    _TW_CONVERTER_CACHE = conv
+    return conv
+
+
+def _to_tw_text(text: str, converter: Any | None) -> str:
+    if not text:
         return text
+    out = text
+    if converter is not None:
+        try:
+            out = converter.convert(out)
+        except Exception:
+            pass
+    for src_term, tw_term in _TW_GAME_GLOSSARY:
+        if src_term in out:
+            out = out.replace(src_term, tw_term)
+    return out
 
 
 _ALL_GAMETDB_URLS = [
@@ -2599,9 +2681,47 @@ async def _ensure_tw_mapping_cache_with_meta(
     if isinstance(cached_data.get("sources"), dict):
         sources = dict(cached_data["sources"])
 
+    converter = _get_tw_converter()
+    need_reconvert_cache = (
+        converter is not None
+        and bool(sources)
+        and str(cached_data.get("converter") or "") != "s2twp_tw1"
+    )
+    if need_reconvert_cache:
+        for src_entry in sources.values():
+            if not isinstance(src_entry, dict):
+                continue
+            m_old = src_entry.get("mapping")
+            if isinstance(m_old, dict):
+                src_entry["mapping"] = {
+                    k: _to_tw_text(str(v), converter) for k, v in m_old.items()
+                }
+            a_old = src_entry.get("aliases")
+            if isinstance(a_old, dict):
+                src_entry["aliases"] = {
+                    k: [_to_tw_text(str(x), converter) for x in v]
+                    for k, v in a_old.items()
+                    if isinstance(v, list)
+                }
+
     # Fast path: no remote check requested and we already have cache
     if not force_refresh and not check_source_update and cached_data:
         if sources:
+            if need_reconvert_cache:
+                _ZH_TW_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+                _ZH_TW_CACHE_PATH.write_text(
+                    json.dumps(
+                        {
+                            "version": 2,
+                            "converter": "s2twp_tw1",
+                            "source_pushed_at": str(cached_data.get("source_pushed_at") or ""),
+                            "fetched_at": int(cached_data.get("fetched_at") or 0),
+                            "sources": sources,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
             merged_map: dict[str, str] = {}
             merged_aliases: dict[str, list[str]] = {}
             selected_keys = (
@@ -2643,16 +2763,6 @@ async def _ensure_tw_mapping_cache_with_meta(
                     "updated_sources": [],
                 },
             )
-
-    converter = None
-    try:
-        import opencc  # type: ignore[import-not-found]
-        try:
-            converter = opencc.OpenCC("s2twp")
-        except Exception:
-            converter = opencc.OpenCC("s2t")
-    except Exception:
-        converter = None
 
     now_ts = int(time.time())
     checked_sources: list[str] = []
@@ -2856,6 +2966,7 @@ async def _ensure_tw_mapping_cache_with_meta(
             json.dumps(
                 {
                     "version": 2,
+                    "converter": "s2twp_tw1" if converter is not None else "none",
                     "source_pushed_at": final_pushed_at,
                     "fetched_at": now_ts,
                     "sources": sources,
