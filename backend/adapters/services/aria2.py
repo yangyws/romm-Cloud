@@ -44,12 +44,13 @@ class Aria2Client:
             "params": rpc_params,
         }
         try:
-            async with httpx2.AsyncClient(timeout=10.0) as client:
+            async with httpx2.AsyncClient(timeout=30.0) as client:
                 resp = await client.post(self.rpc_url, json=payload)
                 resp.raise_for_status()
                 data = resp.json()
         except Exception as exc:
-            raise Aria2Error(f"Aria2 RPC unreachable ({self.rpc_url}): {exc}") from exc
+            detail = str(exc) or type(exc).__name__
+            raise Aria2Error(f"Aria2 RPC unreachable ({self.rpc_url}): {detail}") from exc
 
         if "error" in data:
             err = data["error"]
@@ -77,11 +78,13 @@ class Aria2Client:
 
         port = os.getenv("ARIA2_RPC_PORT", "6800")
         bt_port = os.getenv("ARIA2_BT_PORT", "6881-6899")
+        max_req_size = os.getenv("ARIA2_RPC_MAX_REQUEST_SIZE", "100M")
         cmd = [
             aria2_bin,
             "--enable-rpc",
             f"--rpc-listen-port={port}",
             "--rpc-listen-all=false",
+            f"--rpc-max-request-size={max_req_size}",
             "--seed-time=0",
             "--enable-dht=true",
             "--enable-peer-exchange=true",
