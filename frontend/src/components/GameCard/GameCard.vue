@@ -183,6 +183,16 @@ const platformShort = computed(
 );
 
 const href = computed(() => props.to ?? `/rom/${props.rom.id}`);
+const hasLocalStorage = computed(
+  () =>
+    !props.rom.missing_from_fs ||
+    (props.rom.siblings ?? []).some((s) => s.missing_from_fs === false),
+);
+const hasCloudStorage = computed(
+  () =>
+    props.rom.missing_from_fs ||
+    (props.rom.siblings ?? []).some((s) => s.missing_from_fs === true),
+);
 
 const setBgArt = useBackgroundArt();
 // Same handler fires on hover AND focus so keyboard/gamepad users get
@@ -443,21 +453,27 @@ function onCardKeydown(e: KeyboardEvent) {
         <div v-if="ratingLabel" class="r-gc__rating">★ {{ ratingLabel }}</div>
 
         <div
-          class="r-gc__storage-badge"
-          :class="[
-            rom.missing_from_fs
-              ? 'r-gc__storage-badge--cloud'
-              : 'r-gc__storage-badge--local',
-            { 'r-gc__storage-badge--offset': showPlatformIcon },
-          ]"
-          :title="rom.missing_from_fs ? '僅雲端，尚未下載 ROM' : '本地已有 ROM'"
-          :aria-label="rom.missing_from_fs ? '僅雲端，尚未下載 ROM' : '本地已有 ROM'"
+          class="r-gc__storage-badges"
+          :class="{ 'r-gc__storage-badges--offset': showPlatformIcon }"
         >
-          <RIcon
-            :name="rom.missing_from_fs ? 'mdi-cloud-outline' : 'mdi-harddisk'"
-            :size="12"
-          />
-          <span>{{ rom.missing_from_fs ? "雲端" : "本地" }}</span>
+          <span
+            v-if="hasLocalStorage"
+            class="r-gc__storage-badge r-gc__storage-badge--local"
+            title="本地 NAS 已有 ROM"
+            aria-label="本地 NAS 已有 ROM"
+          >
+            <RIcon name="mdi-harddisk" :size="12" />
+            <span>本地</span>
+          </span>
+          <span
+            v-if="hasCloudStorage"
+            class="r-gc__storage-badge r-gc__storage-badge--cloud"
+            title="雲端有可下載版本"
+            aria-label="雲端有可下載版本"
+          >
+            <RIcon name="mdi-cloud-outline" :size="12" />
+            <span>雲端</span>
+          </span>
         </div>
 
         <RButton
@@ -697,11 +713,22 @@ function onCardKeydown(e: KeyboardEvent) {
   transform: scale(1.08);
 }
 
-.r-gc__storage-badge {
+.r-gc__storage-badges {
   position: absolute;
   top: 7px;
   right: 7px;
   z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.r-gc__storage-badges--offset {
+  right: 38px;
+}
+
+.r-gc__storage-badge {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -714,10 +741,6 @@ function onCardKeydown(e: KeyboardEvent) {
   border: 1px solid rgba(255, 255, 255, 0.35);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
   pointer-events: none;
-}
-
-.r-gc__storage-badge--offset {
-  right: 38px;
 }
 
 .r-gc__storage-badge--cloud {

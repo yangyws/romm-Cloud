@@ -17,6 +17,7 @@ export type SiblingRomSchema = {
      * Whether the user chose this version as the main one.
      */
     is_main_sibling: boolean;
+    missing_from_fs?: boolean;
     /**
      * The lowercase name the versions are sorted by.
      */

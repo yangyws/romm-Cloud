@@ -641,6 +641,8 @@ class SiblingRomSchema(BaseModel):
     """The file name without its extension. Tags are kept."""
     is_main_sibling: bool
     """Whether the user chose this version as the main one."""
+    missing_from_fs: bool = False
+    """Whether this sibling version is cloud-only (not yet on local NAS)."""
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -663,6 +665,7 @@ class SiblingRomSchema(BaseModel):
             fs_name_no_tags=rom.fs_name_no_tags,
             fs_name_no_ext=rom.fs_name_no_ext,
             is_main_sibling=is_main_sibling,
+            missing_from_fs=bool(rom.missing_from_fs),
         )
 
 

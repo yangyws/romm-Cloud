@@ -1238,6 +1238,7 @@ class DBRomsHandler(DBBaseHandler):
                     Rom.name,
                     Rom.fs_name_no_tags,
                     Rom.fs_name_no_ext,
+                    Rom.missing_from_fs,
                 ),
             )
         )
