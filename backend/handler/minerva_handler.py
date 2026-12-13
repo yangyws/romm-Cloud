@@ -6,6 +6,7 @@ import asyncio
 import base64
 import hashlib
 import html as html_lib
+import json
 import os
 import re
 import shutil
@@ -2241,7 +2242,7 @@ async def resume_task(gid: str) -> dict[str, Any]:
     return {"gid": gid, "status": "downloading"}
 
 
-_ZH_TW_CACHE_PATH = MINERVA_DIR / "zh_tw_mapping.json"
+_ZH_TW_CACHE_PATH = Path(RESOURCES_BASE_PATH) / "minerva" / "zh_tw_mapping.json"
 _ZH_TW_CACHE_TTL = 7 * 24 * 3600
 
 
