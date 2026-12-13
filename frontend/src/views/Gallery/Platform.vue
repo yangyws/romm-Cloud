@@ -31,6 +31,7 @@ import MemoryCardManager from "@/components/Player/MemoryCardManager.vue";
 import { useCan } from "@/composables/useCan";
 import { useConfirm } from "@/composables/useConfirm";
 import { useIsAlive } from "@/composables/useIsAlive";
+import { useMinervaCloud } from "@/composables/useMinervaCloud";
 import { usePageTitle } from "@/composables/usePageTitle";
 import { useRouteQueryParam } from "@/composables/useRouteQueryParam";
 import { useSnackbar } from "@/composables/useSnackbar";
@@ -65,6 +66,7 @@ usePageTitle(() =>
 const deleting = ref(false);
 const scanOpen = ref(false);
 const randomLoading = ref(false);
+const { minervaCloudEnabled, minervaConfigLoaded } = useMinervaCloud();
 
 // Permissions: `useCan` is reactive against the grants store, so the
 // ribbon buttons hide automatically when the user's role changes.
@@ -94,7 +96,9 @@ const tab = useRouteQueryParam("tab", "library", TAB_IDS);
 
 const tabs = computed<RTabNavItem[]>(() => [
   { id: "library", label: t("common.library") },
-  { id: "minerva", label: "Minerva 雲端清單" },
+  ...(minervaCloudEnabled.value
+    ? [{ id: "minerva", label: "Minerva 雲端清單" }]
+    : []),
   { id: "firmware", label: t("platform.firmware-bios") },
   ...(memoryCardEmulator.value
     ? [{ id: "memory-cards", label: t("play.memory-cards") }]
@@ -111,6 +115,16 @@ watch(
   [tab, memoryCardEmulator, () => streamingStore.configLoaded, currentPlatform],
   ([current, emulator, loadedConfig, platform]) => {
     if (loadedConfig && platform && current === "memory-cards" && !emulator) {
+      tab.value = "library";
+    }
+  },
+  { immediate: true },
+);
+
+watch(
+  [tab, minervaConfigLoaded, minervaCloudEnabled],
+  ([current, loaded, enabled]) => {
+    if (loaded && current === "minerva" && !enabled) {
       tab.value = "library";
     }
   },

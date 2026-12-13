@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useSnackbar } from "@/composables/useSnackbar";
+import { setMinervaCloudEnabled } from "@/composables/useMinervaCloud";
 import { RButton, RIcon } from "@/lib";
 import api from "@/services/api";
 import platformApi from "@/services/api/platform";
@@ -138,6 +139,7 @@ async function loadCloudConfig() {
     rom_link_regex: string;
   }>("/minerva/config");
   cloudEnabled.value = Boolean(data.enabled);
+  setMinervaCloudEnabled(cloudEnabled.value);
   cloudConfig.value = {
     archive_url: data.archive_url ?? "",
     adapter_type: data.adapter_type ?? "html_directory",
@@ -165,6 +167,7 @@ async function saveCloudConfig(clearUrl = false) {
       },
     );
     cloudEnabled.value = Boolean(data.enabled);
+  setMinervaCloudEnabled(cloudEnabled.value);
     if (clearUrl) {
       cloudConfig.value.archive_url = "";
       catalog.value = [];

@@ -19,6 +19,7 @@ import VersionSwitcher from "@/components/GameDetails/VersionSwitcher.vue";
 import PlatformIcon from "@/components/shared/PlatformIcon.vue";
 import { useBreakpoint } from "@/composables/useBreakpoint";
 import { useGameActions } from "@/composables/useGameActions";
+import { useMinervaCloud } from "@/composables/useMinervaCloud";
 import { useSnackbar } from "@/composables/useSnackbar";
 import { useUISettings } from "@/composables/useUISettings";
 import { RButton, RIcon, RTag, RTooltip } from "@/lib";
@@ -69,6 +70,7 @@ interface MinervaRomTask {
 const btStarting = ref(false);
 const btTask = ref<MinervaRomTask | null>(null);
 const hasMinervaCloud = ref(false);
+const { minervaCloudEnabled, refreshMinervaCloudEnabled } = useMinervaCloud();
 let btPollTimer: ReturnType<typeof setInterval> | null = null;
 
 watch(
@@ -81,6 +83,8 @@ watch(
       btPollTimer = null;
     }
     if (!id) return;
+    const enabled = minervaCloudEnabled.value || (await refreshMinervaCloudEnabled());
+    if (!enabled) return;
     try {
       const { data } = await api.get<{ available: boolean }>(
         `/minerva/rom-availability/${id}`,

@@ -20,6 +20,7 @@ import { computed, inject, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { useCan } from "@/composables/useCan";
+import { useMinervaCloud } from "@/composables/useMinervaCloud";
 import { useSnackbar } from "@/composables/useSnackbar";
 import {
   RAvatar,
@@ -53,6 +54,7 @@ const heartbeat = storeHeartbeat();
 const { unreadCount } = storeToRefs(storeNotificationInbox());
 
 const open = ref(false);
+const { minervaCloudEnabled } = useMinervaCloud();
 
 const avatarSrc = computed(() =>
   userAvatarUrl({
@@ -231,7 +233,7 @@ async function onLogout() {
         @click="open = false"
       />
       <RMenuItem
-        v-if="canUpload"
+        v-if="canUpload && minervaCloudEnabled"
         :to="{ name: ROUTES.MINERVA }"
         icon="mdi-download-network-outline"
         label="Minerva BT 任務總管"

@@ -21,6 +21,7 @@ import { storeToRefs } from "pinia";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { useCan } from "@/composables/useCan";
+import { useMinervaCloud } from "@/composables/useMinervaCloud";
 import { RBadge, RChip, RIcon } from "@/lib";
 import { ROUTES } from "@/plugins/router";
 import storeAuth from "@/stores/auth";
@@ -35,6 +36,7 @@ const { user, scopes } = storeToRefs(auth);
 const isAdmin = useCan("app.admin");
 const heartbeat = storeHeartbeat();
 const { unreadCount } = storeToRefs(storeNotificationInbox());
+const { minervaCloudEnabled } = useMinervaCloud();
 interface Entry {
   icon: string;
   label: string;
@@ -102,7 +104,7 @@ const groups = computed<Group[]>(() => {
           icon: "mdi-download-network-outline",
           label: "Minerva BT 任務總管",
           to: { name: ROUTES.MINERVA },
-          visible: scopes.value.includes("roms.write"),
+          visible: scopes.value.includes("roms.write") && minervaCloudEnabled.value,
         },
         {
           icon: "mdi-table-cog",
