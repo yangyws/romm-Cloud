@@ -20,6 +20,7 @@ import httpx2
 
 from adapters.services.aria2 import Aria2Error, aria2_client
 from config import LIBRARY_BASE_PATH, RESOURCES_BASE_PATH
+from handler import cloud_archive
 from logger.logger import log
 
 ARIA2_STATUS_KEYS = [
@@ -279,6 +280,14 @@ def _get_conn() -> sqlite3.Connection:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS minerva_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+        """
+    )
     return conn
 
 
@@ -432,18 +441,23 @@ async def fetch_torrent_url(url: str) -> dict[str, Any]:
     return import_torrent_bytes(raw, filename_hint=hint)
 
 
-MINERVA_BASE_URL = "https://minerva-archive.org"
-MINERVA_CATALOG_GROUPS = (
-    "No-Intro",
-    "Redump",
-    "FinalBurn Neo",
-    "MAME",
-    "HBMAME",
-    "Total DOS Collection",
-    "Hardware Target Game Database",
-    "T-En Collection",
-    "TeknoParrot",
-)
+def get_cloud_config() -> dict[str, Any]:
+    with _get_conn() as conn:
+        return cloud_archive.load_cloud_config(conn).to_dict()
+
+
+def update_cloud_config(payload: dict[str, Any]) -> dict[str, Any]:
+    with _get_conn() as conn:
+        cfg = cloud_archive.save_cloud_config(conn, payload)
+        return cfg.to_dict()
+
+
+def _require_cloud_config() -> cloud_archive.CloudSourceConfig:
+    with _get_conn() as conn:
+        cfg = cloud_archive.load_cloud_config(conn)
+    if not cfg.enabled:
+        raise ValueError("尚未設定雲端清單網址，請先在設定中輸入雲端清單來源網址以啟用此功能")
+    return cfg
 
 
 def _parse_human_size(text: str) -> int:
@@ -459,7 +473,8 @@ def _parse_human_size(text: str) -> int:
 
 
 async def fetch_online_catalog(force_refresh: bool = False) -> list[dict[str, Any]]:
-    """Fetch No-Intro and Redump platform list from minerva-archive.org."""
+    """Fetch platform list from the configured Cloud Catalog URL."""
+    cfg = _require_cloud_config()
     with _get_conn() as conn:
         rows = conn.execute(
             "SELECT path, group_name, name, size_text, updated_at FROM online_platforms ORDER BY group_name, name"
@@ -469,51 +484,8 @@ async def fetch_online_catalog(force_refresh: bool = False) -> list[dict[str, An
         if age < 86400 * 7:
             return [dict(r) for r in rows]
 
-    entries: list[tuple[str, str, str, str, int]] = []
     now = int(time.time())
-    subdir_pattern = re.compile(
-        r'<a\s+href="(/browse/[^"]+)"[^>]*>\s*<strong>([^<]+)/</strong>\s*</a>\s*<span>([^<]+)</span>',
-        re.IGNORECASE,
-    )
-    rom_pattern = re.compile(
-        r'<a\s+href="/rom\?id=\d+"[^>]*>',
-        re.IGNORECASE,
-    )
-
-    async def _fetch_group(client: httpx2.AsyncClient, grp: str) -> list[tuple[str, str, str, str, int]]:
-        encoded_grp = quote(grp, safe="")
-        try:
-            resp = await client.get(f"{MINERVA_BASE_URL}/browse/{encoded_grp}/")
-            resp.raise_for_status()
-        except Exception as exc:
-            log.warning(f"Minerva: failed to fetch catalog group {grp}: {exc}")
-            return []
-        out: list[tuple[str, str, str, str, int]] = []
-        for href, raw_name, size_text in subdir_pattern.findall(resp.text):
-            clean_href = html_lib.unescape(href)
-            if not clean_href.startswith(f"/browse/{encoded_grp}/") and not clean_href.startswith(f"/browse/{grp}/"):
-                continue
-            out.append(
-                (
-                    clean_href,
-                    grp,
-                    html_lib.unescape(raw_name).strip(),
-                    size_text.strip(),
-                    now,
-                )
-            )
-        if not out and rom_pattern.search(resp.text):
-            out.append((f"/browse/{encoded_grp}/", grp, grp, "-", now))
-        return out
-
-    async with httpx2.AsyncClient(
-        follow_redirects=True,
-        timeout=45.0,
-        headers={"User-Agent": "RomM-Minerva/1.0"},
-    ) as client:
-        group_results = await asyncio.gather(*(_fetch_group(client, grp) for grp in MINERVA_CATALOG_GROUPS))
-        for res in group_results:
-            entries.extend(res)
+    entries = await cloud_archive.fetch_catalog_groups(cfg, now)
 
     if entries:
         with _get_conn() as conn:
@@ -537,51 +509,15 @@ async def fetch_online_catalog(force_refresh: bool = False) -> list[dict[str, An
 
 
 async def sync_online_platform(path: str, name: str = "") -> dict[str, Any]:
-    """Fetch all ROM entries for a Minerva platform page and index into SQLite."""
+    """Fetch all ROM entries for a Cloud Catalog platform page and index into SQLite."""
+    cfg = _require_cloud_config()
     clean_path = path.strip()
-    if not clean_path.startswith("/browse/"):
-        raise ValueError("Invalid Minerva catalog path")
+    if not clean_path.startswith("/"):
+        raise ValueError("Invalid Cloud Catalog path")
 
-    rom_pattern = re.compile(
-        r'<a\s+href="/rom\?id=(\d+)"[^>]*>([^<]+)</a>\s*<span>([^<]+)</span>',
-        re.IGNORECASE,
-    )
-    subdir_pattern = re.compile(
-        r'<a\s+href="(/browse/[^"]+)"[^>]*>\s*<strong>([^<]+)/</strong>\s*</a>',
-        re.IGNORECASE,
-    )
-
-    async with httpx2.AsyncClient(
-        follow_redirects=True,
-        timeout=180.0,
-        headers={"User-Agent": "RomM-Minerva/1.0"},
-    ) as client:
-        resp = await client.get(f"{MINERVA_BASE_URL}{clean_path}")
-        resp.raise_for_status()
-        page_html = resp.text
-        matches = rom_pattern.findall(page_html)
-
-        # Some groups (e.g. Total DOS Collection/Games/) nest ROMs inside letter/category subdirs.
-        if not matches:
-            visited = {clean_path}
-            sub_paths = [
-                html_lib.unescape(h).strip()
-                for h, _ in subdir_pattern.findall(page_html)
-                if html_lib.unescape(h).strip().startswith(clean_path)
-            ]
-            for sp in sub_paths[:40]:
-                if sp in visited:
-                    continue
-                visited.add(sp)
-                try:
-                    sub_resp = await client.get(f"{MINERVA_BASE_URL}{sp}")
-                    sub_resp.raise_for_status()
-                    matches.extend(rom_pattern.findall(sub_resp.text))
-                except Exception:
-                    continue
-
+    matches = await cloud_archive.fetch_platform_rom_entries(cfg, clean_path)
     if not matches:
-        raise ValueError("No ROM entries found on Minerva platform page")
+        raise ValueError("No ROM entries found on Cloud Catalog platform page")
 
     torrent_id = f"online:{hashlib.sha1(clean_path.encode('utf-8')).hexdigest()[:16]}"
     display_name = name.strip() or clean_path.rstrip("/").split("/")[-1]
@@ -1116,13 +1052,8 @@ async def start_download(
     magnet = ""
     info_hash = ""
     if source_type == "online":
-        async with httpx2.AsyncClient(follow_redirects=True, timeout=20.0) as client:
-            resp = await client.get(
-                f"{MINERVA_BASE_URL}/rom",
-                params={"id": str(file_index), "format": "json"},
-            )
-            resp.raise_for_status()
-            rom_meta = resp.json()
+        cfg = _require_cloud_config()
+        rom_meta = await cloud_archive.resolve_rom_download_meta(cfg, file_index)
         magnet = (rom_meta.get("magnet") or "").strip()
         if not magnet.startswith("magnet:?"):
             raise ValueError("Minerva Archive did not return a valid magnet link")

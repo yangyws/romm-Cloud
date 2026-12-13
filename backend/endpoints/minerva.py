@@ -47,6 +47,32 @@ class BatchRenameZhPayload(BaseModel):
     platform_id: int | None = Field(default=None, ge=1)
 
 
+class CloudConfigPayload(BaseModel):
+    archive_url: str = Field(default="")
+    adapter_type: str = Field(default="html_directory")
+    browse_prefix: str = Field(default="/browse/")
+    rom_info_path: str = Field(default="/rom?id={id}&format=json")
+    groups: list[str] | str | None = Field(default=None)
+    subdir_regex: str = Field(default="")
+    rom_link_regex: str = Field(default="")
+
+
+@protected_route(router.get, "/config", [Scope.ROMS_WRITE])
+async def get_cloud_config(request: Request):
+    return minerva_handler.get_cloud_config()
+
+
+@protected_route(router.post, "/config", [Scope.ROMS_WRITE])
+async def update_cloud_config(request: Request, payload: CloudConfigPayload):
+    try:
+        return minerva_handler.update_cloud_config(payload.model_dump())
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
 @protected_route(router.get, "/catalog", [Scope.ROMS_WRITE])
 async def get_minerva_catalog(
     request: Request,
@@ -55,6 +81,11 @@ async def get_minerva_catalog(
     try:
         platforms = await minerva_handler.fetch_online_catalog(force_refresh=refresh)
         return {"platforms": platforms}
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

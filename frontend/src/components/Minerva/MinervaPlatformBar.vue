@@ -40,6 +40,9 @@ const snackbar = useSnackbar();
 
 const catalog = ref<MinervaCatalogItem[]>([]);
 const syncedPaths = ref<string[]>([]);
+const cloudEnabled = ref(false);
+const cloudUrlInput = ref("");
+const savingCloudUrl = ref(false);
 const loadingCatalog = ref(false);
 const togglingPaths = ref<string[]>([]);
 const showNonGamePacks = ref(false);
@@ -380,6 +383,16 @@ const visibleTasks = computed(() => {
 async function loadCatalogAndSynced() {
   loadingCatalog.value = true;
   try {
+    const cfgRes = await api.get<{ enabled: boolean; archive_url: string }>(
+      "/minerva/config",
+    );
+    cloudEnabled.value = Boolean(cfgRes.data.enabled);
+    cloudUrlInput.value = cfgRes.data.archive_url ?? "";
+    if (!cloudEnabled.value) {
+      catalog.value = [];
+      syncedPaths.value = [];
+      return;
+    }
     const [catRes, syncRes] = await Promise.all([
       api.get<{ platforms: MinervaCatalogItem[] }>("/minerva/catalog"),
       api.get<{ paths: string[] }>(
@@ -392,6 +405,21 @@ async function loadCatalogAndSynced() {
     // ignore if catalog unavailable
   } finally {
     loadingCatalog.value = false;
+  }
+}
+
+async function enableCloudUrl() {
+  if (!cloudUrlInput.value.trim()) return;
+  savingCloudUrl.value = true;
+  try {
+    await api.post("/minerva/config", { archive_url: cloudUrlInput.value.trim() });
+    snackbar.success("已設定雲端清單網址並啟用模組");
+    await loadCatalogAndSynced();
+  } catch (err: unknown) {
+    const e = err as { response?: { data?: { detail?: string } } };
+    snackbar.error(e?.response?.data?.detail || "設定雲端清單網址失敗");
+  } finally {
+    savingCloudUrl.value = false;
   }
 }
 
@@ -596,7 +624,30 @@ onUnmounted(() => {
     v-if="matchingPacks.length > 0 || visibleTasks.length > 0 || !loadingCatalog"
     class="r-minerva-bar"
   >
-    <div class="r-minerva-bar__row">
+    <div v-if="!cloudEnabled && !loadingCatalog" class="r-minerva-bar__row">
+      <div class="r-minerva-bar__label">
+        <RIcon name="mdi-cloud-off-outline" :size="16" />
+        <span>雲端清單模組未啟用</span>
+      </div>
+      <div class="r-minerva-bar__chips" style="flex: 1">
+        <input
+          v-model="cloudUrlInput"
+          type="url"
+          placeholder="請輸入雲端清單來源網址（https://...）以啟用"
+          style="flex: 1; min-width: 240px; padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: transparent; color: inherit;"
+        />
+        <RButton
+          variant="tonal"
+          size="sm"
+          :disabled="savingCloudUrl || !cloudUrlInput.trim()"
+          @click="enableCloudUrl"
+        >
+          {{ savingCloudUrl ? "啟用中..." : "啟用雲端清單" }}
+        </RButton>
+      </div>
+    </div>
+
+    <div v-else class="r-minerva-bar__row">
       <div class="r-minerva-bar__label">
         <RIcon name="mdi-cloud-outline" :size="16" />
         <span>Minerva 雲端清單</span>

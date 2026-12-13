@@ -52,6 +52,18 @@ const loading = ref(false);
 const syncing = ref(false);
 const clearing = ref(false);
 const initializingPlatforms = ref(false);
+const savingCloudConfig = ref(false);
+const showAdvancedRules = ref(false);
+const cloudEnabled = ref(false);
+const cloudConfig = ref({
+  archive_url: "",
+  adapter_type: "html_directory",
+  browse_prefix: "/browse/",
+  rom_info_path: "/rom?id={id}&format=json",
+  groups_text: "",
+  subdir_regex: "",
+  rom_link_regex: "",
+});
 
 async function handleInitEmptyPlatforms() {
   initializingPlatforms.value = true;
@@ -114,24 +126,84 @@ watch(selectedPlatformId, (pid) => {
   autoMatchCatalogForPlatform(p);
 });
 
+async function loadCloudConfig() {
+  const { data } = await api.get<{
+    enabled: boolean;
+    archive_url: string;
+    adapter_type: string;
+    browse_prefix: string;
+    rom_info_path: string;
+    groups: string[];
+    subdir_regex: string;
+    rom_link_regex: string;
+  }>("/minerva/config");
+  cloudEnabled.value = Boolean(data.enabled);
+  cloudConfig.value = {
+    archive_url: data.archive_url ?? "",
+    adapter_type: data.adapter_type ?? "html_directory",
+    browse_prefix: data.browse_prefix ?? "/browse/",
+    rom_info_path: data.rom_info_path ?? "/rom?id={id}&format=json",
+    groups_text: (data.groups ?? []).join(", "),
+    subdir_regex: data.subdir_regex ?? "",
+    rom_link_regex: data.rom_link_regex ?? "",
+  };
+}
+
+async function saveCloudConfig(clearUrl = false) {
+  savingCloudConfig.value = true;
+  try {
+    const { data } = await api.post<{ enabled: boolean; archive_url: string }>(
+      "/minerva/config",
+      {
+        archive_url: clearUrl ? "" : cloudConfig.value.archive_url,
+        adapter_type: cloudConfig.value.adapter_type,
+        browse_prefix: cloudConfig.value.browse_prefix,
+        rom_info_path: cloudConfig.value.rom_info_path,
+        groups: cloudConfig.value.groups_text,
+        subdir_regex: cloudConfig.value.subdir_regex,
+        rom_link_regex: cloudConfig.value.rom_link_regex,
+      },
+    );
+    cloudEnabled.value = Boolean(data.enabled);
+    if (clearUrl) {
+      cloudConfig.value.archive_url = "";
+      catalog.value = [];
+      selectedCatalogPath.value = "";
+      snackbar.success("已停用並清除雲端清單網址");
+    } else {
+      snackbar.success("已儲存雲端清單設定，正在載入目錄...");
+      await bootstrap();
+    }
+  } catch (err: unknown) {
+    const e = err as { response?: { data?: { detail?: string } } };
+    snackbar.error(e?.response?.data?.detail || "儲存雲端清單設定失敗");
+  } finally {
+    savingCloudConfig.value = false;
+  }
+}
+
 async function bootstrap() {
   loading.value = true;
   try {
-    const [platResp, catResp] = await Promise.all([
-      platformApi.getPlatforms(),
-      api.get<{ platforms: MinervaCatalogItem[] }>("/minerva/catalog"),
-    ]);
+    await loadCloudConfig();
+    const platResp = await platformApi.getPlatforms();
     rommPlatforms.value = platResp.data
       .slice()
       .sort((a, b) => (a.display_name || a.name).localeCompare(b.display_name || b.name));
-    catalog.value = catResp.data.platforms;
+
+    if (cloudEnabled.value) {
+      const catResp = await api.get<{ platforms: MinervaCatalogItem[] }>("/minerva/catalog");
+      catalog.value = catResp.data.platforms;
+    } else {
+      catalog.value = [];
+    }
 
     if (rommPlatforms.value.length > 0) {
       selectedPlatformId.value = rommPlatforms.value[0]?.id ?? null;
       autoMatchCatalogForPlatform(rommPlatforms.value[0]);
     }
   } catch {
-    snackbar.error("載入平台或 Minerva 目錄失敗");
+    snackbar.error("載入平台或雲端目錄失敗");
   } finally {
     loading.value = false;
   }
@@ -190,12 +262,77 @@ onMounted(() => {
 <template>
   <section class="r-minerva-sync">
     <header class="r-minerva-sync__head">
-      <h2>Minerva 雲端遊戲清單匯入</h2>
+      <h2>雲端遊戲清單獨立模組（romm-CloudBtDw）</h2>
       <p>
-        將 Minerva Archive 的遊戲清單直接匯入指定平台的遊戲庫（標記為「尚未下載」並附上封面）。
-        不會建立任何假檔案；在平台遊戲庫中會與本地 ROM 混合顯示，點進遊戲詳情頁即可一鍵 BT 下載。
+        本模組預設停用且不內建任何第三方網址；請自行提供雲端清單來源網址以啟用目錄抓取與 BT 單檔下載。
+        匯入後會與本地 NAS ROM 混合顯示，點進遊戲詳情頁即可一鍵下載。
       </p>
     </header>
+
+    <div class="r-minerva-sync__form">
+      <div class="r-minerva-sync__field">
+        <label>雲端清單來源網址（必須填寫才會啟用此功能）</label>
+        <div class="r-minerva-sync__row">
+          <input
+            v-model="cloudConfig.archive_url"
+            type="url"
+            class="r-minerva-sync__input"
+            placeholder="https://your-cloud-catalog.example"
+          />
+          <RButton
+            variant="primary"
+            size="sm"
+            :disabled="savingCloudConfig"
+            @click="saveCloudConfig(false)"
+          >
+            {{ savingCloudConfig ? "儲存中..." : "儲存並啟用" }}
+          </RButton>
+          <RButton
+            v-if="cloudEnabled"
+            variant="text"
+            size="sm"
+            :disabled="savingCloudConfig"
+            @click="saveCloudConfig(true)"
+          >
+            停用
+          </RButton>
+        </div>
+      </div>
+
+      <div>
+        <RButton
+          variant="text"
+          size="sm"
+          @click="showAdvancedRules = !showAdvancedRules"
+        >
+          <RIcon :name="showAdvancedRules ? 'mdi-chevron-up' : 'mdi-chevron-down'" />
+          {{ showAdvancedRules ? "收合清單讀取規則設定" : "展開清單讀取規則設定（群組 / 路徑 / 解析正則）" }}
+        </RButton>
+      </div>
+
+      <template v-if="showAdvancedRules">
+        <div class="r-minerva-sync__field">
+          <label>瀏覽前綴路徑（browse_prefix）</label>
+          <input v-model="cloudConfig.browse_prefix" type="text" class="r-minerva-sync__input" />
+        </div>
+        <div class="r-minerva-sync__field">
+          <label>ROM 資訊 API 路徑模板（rom_info_path）</label>
+          <input v-model="cloudConfig.rom_info_path" type="text" class="r-minerva-sync__input" />
+        </div>
+        <div class="r-minerva-sync__field">
+          <label>要抓取的頂層群組（逗號分隔）</label>
+          <input v-model="cloudConfig.groups_text" type="text" class="r-minerva-sync__input" />
+        </div>
+        <div class="r-minerva-sync__field">
+          <label>子目錄解析正則（subdir_regex）</label>
+          <input v-model="cloudConfig.subdir_regex" type="text" class="r-minerva-sync__input" />
+        </div>
+        <div class="r-minerva-sync__field">
+          <label>ROM 連結解析正則（rom_link_regex）</label>
+          <input v-model="cloudConfig.rom_link_regex" type="text" class="r-minerva-sync__input" />
+        </div>
+      </template>
+    </div>
 
     <div class="r-minerva-sync__toggle-bar">
       <label class="r-minerva-sync__switch">

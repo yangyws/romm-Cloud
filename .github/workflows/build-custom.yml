@@ -37,6 +37,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
+            ghcr.io/${{ github.repository_owner }}/romm-cloudbtdw:latest
             ghcr.io/${{ github.repository_owner }}/romm-minerva-bt:latest
             ghcr.io/${{ github.repository_owner }}/romm-custom:latest
           cache-from: type=gha
