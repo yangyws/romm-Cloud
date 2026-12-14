@@ -274,6 +274,15 @@ def _get_conn() -> sqlite3.Connection:
             pass
     conn.execute(
         """
+        CREATE TABLE IF NOT EXISTS platform_cover_sync_state (
+            platform_id INTEGER PRIMARY KEY,
+            last_completed_at INTEGER NOT NULL DEFAULT 0,
+            last_total INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    conn.execute(
+        """
         CREATE TABLE IF NOT EXISTS synced_platform_paths (
             platform_id INTEGER NOT NULL,
             path TEXT NOT NULL,
@@ -1034,7 +1043,8 @@ async def _run_cover_prefetch(platform_id: int) -> None:
     if not pending:
         return
 
-    sem = asyncio.Semaphore(8)
+    sem = asyncio.Semaphore(3)
+    chunk_size = 50
     async with httpx2.AsyncClient(follow_redirects=True, timeout=15.0) as client:
         async def _fetch_one(system_name: str, file_name: str, key: str, miss_path: Path) -> None:
             async with sem:
@@ -1054,10 +1064,13 @@ async def _run_cover_prefetch(platform_id: int) -> None:
                 if not had_error:
                     miss_path.touch()
 
-        await asyncio.gather(
-            *(_fetch_one(s, f, k, mp) for s, f, k, mp in pending),
-            return_exceptions=True,
-        )
+        for i in range(0, len(pending), chunk_size):
+            batch = pending[i : i + chunk_size]
+            await asyncio.gather(
+                *(_fetch_one(s, f, k, mp) for s, f, k, mp in batch),
+                return_exceptions=True,
+            )
+            await asyncio.sleep(0.15)
 
 
 def _backfill_missing_cover_urls(platform_id: int) -> None:
@@ -1175,7 +1188,7 @@ def _repair_legacy_cover_urls_and_misses() -> None:
 
 async def run_periodic_all_platforms_cover_prefetch() -> None:
     """Background loop that periodically warms cloud catalog, prefetches covers, and syncs zh-TW."""
-    await asyncio.sleep(45)
+    await asyncio.sleep(180)
     while True:
         try:
             try:
@@ -1201,7 +1214,27 @@ async def run_periodic_all_platforms_cover_prefetch() -> None:
                     if pid is not None
                 ]
 
+            _MONTH_SEC = 30 * 86400
+            now_ts = int(time.time())
+            with _get_conn() as conn:
+                sync_rows = {
+                    int(r["platform_id"]): int(r["last_completed_at"])
+                    for r in conn.execute(
+                        "SELECT platform_id, last_completed_at FROM platform_cover_sync_state"
+                    ).fetchall()
+                }
+                zh_row = conn.execute(
+                    "SELECT value FROM minerva_settings WHERE key = 'last_periodic_zh_sync_at'"
+                ).fetchone()
+                last_zh_sync_at = int(zh_row["value"]) if zh_row and str(zh_row["value"]).isdigit() else 0
+
             for pid in sorted(platform_ids):
+                status = await asyncio.to_thread(get_cover_prefetch_status, pid)
+                is_complete = status["total"] == 0 or status["done"] >= status["total"]
+                last_done_at = sync_rows.get(pid, 0)
+                if is_complete and last_done_at > 0 and (now_ts - last_done_at) < _MONTH_SEC:
+                    continue
+
                 task = _COVER_PREFETCH_TASKS.get(pid)
                 if task and not task.done():
                     try:
@@ -1210,16 +1243,30 @@ async def run_periodic_all_platforms_cover_prefetch() -> None:
                         pass
                 else:
                     await _run_cover_prefetch(pid)
+
+                status_after = await asyncio.to_thread(get_cover_prefetch_status, pid)
+                if status_after["total"] == 0 or status_after["done"] >= status_after["total"]:
+                    with _get_conn() as conn:
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO platform_cover_sync_state
+                            (platform_id, last_completed_at, last_total)
+                            VALUES (?, ?, ?)
+                            """,
+                            (pid, int(time.time()), int(status_after["total"])),
+                        )
+                        conn.commit()
                 await asyncio.sleep(2)
 
             if _zh_sync_task is None or _zh_sync_task.done():
                 try:
-                    tw_map, cross_aliases, _meta = await _ensure_tw_mapping_cache_with_meta(
+                    tw_map, cross_aliases, meta = await _ensure_tw_mapping_cache_with_meta(
                         force_refresh=False,
                         check_source_update=True,
                         platform_id=None,
                     )
-                    if tw_map or cross_aliases:
+                    zh_due = bool(meta.get("source_updated")) or (now_ts - last_zh_sync_at) >= _MONTH_SEC
+                    if zh_due and (tw_map or cross_aliases):
                         await asyncio.to_thread(
                             batch_rename_roms_zh,
                             tw_map,
@@ -1227,6 +1274,12 @@ async def run_periodic_all_platforms_cover_prefetch() -> None:
                             cross_aliases,
                             True,
                         )
+                        with _get_conn() as conn:
+                            conn.execute(
+                                "INSERT OR REPLACE INTO minerva_settings (key, value) VALUES ('last_periodic_zh_sync_at', ?)",
+                                (str(int(time.time())),),
+                            )
+                            conn.commit()
                 except Exception as exc:
                     log.debug(f"Minerva: periodic zh-TW sync warning: {exc}")
         except asyncio.CancelledError:
