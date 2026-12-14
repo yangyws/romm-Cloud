@@ -175,7 +175,7 @@ async def search_minerva(
     )
 
 
-@protected_route(router.get, "/cover", [Scope.ROMS_WRITE])
+@protected_route(router.get, "/cover", [Scope.ROMS_READ])
 async def get_minerva_cover(
     request: Request,
     name: str = Query(..., min_length=1, max_length=500),
@@ -199,9 +199,17 @@ async def get_minerva_cover(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Cover not found",
         )
+    ext = img_path.suffix.lower()
+    media_type = (
+        "image/jpeg"
+        if ext in {".jpg", ".jpeg"}
+        else "image/webp"
+        if ext == ".webp"
+        else "image/png"
+    )
     return FileResponse(
         img_path,
-        media_type="image/png",
+        media_type=media_type,
         headers={"Cache-Control": "public, max-age=86400"},
     )
 

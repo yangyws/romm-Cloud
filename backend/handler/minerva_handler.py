@@ -662,6 +662,8 @@ _LIBRETRO_RULES: list[tuple[tuple[str, ...], str]] = [
     (("wii u", "wiiu"), "Nintendo - Wii U"),
     (("wii",), "Nintendo - Wii"),
     (("playstation portable", "psp"), "Sony - PlayStation Portable"),
+    (("playstation vita", "psvita", "ps vita"), "Sony - PlayStation Vita"),
+    (("playstation 3", "ps3"), "Sony - PlayStation 3"),
     (("playstation 2", "ps2"), "Sony - PlayStation 2"),
     (("playstation", "ps1", "psx"), "Sony - PlayStation"),
     (("mega drive", "genesis", "md"), "Sega - Mega Drive - Genesis"),
@@ -714,18 +716,38 @@ def resolve_libretro_system(
 
 
 def _libretro_sanitize_stem(file_name: str) -> str:
-    stem = Path(file_name).stem
+    cleaned = re.sub(r"\.[a-z0-9]+\.partial$", "", file_name, flags=re.IGNORECASE)
+    stem = Path(cleaned).stem
     return re.sub(r'[&*/:`<>?\\|"]', "_", stem)
+
+
+def _detect_image_ext(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG"):
+        return ".png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def _find_cached_cover(covers: Path, key: str) -> Path | None:
+    for ext in (".png", ".jpg", ".webp"):
+        p = covers / f"{key}{ext}"
+        if p.is_file():
+            return p
+    return None
 
 
 async def _fetch_libretro_cover_bytes(
     client: httpx2.AsyncClient,
     system_name: str,
     file_name: str,
-) -> bytes | None:
+) -> tuple[bytes | None, bool]:
     """Fetch cover PNG using RomM's Libretro listing + fuzzy match, with direct URL fallback."""
     stem = _libretro_sanitize_stem(file_name)
     gh_repo = system_name.replace(" ", "_")
+    had_transient_error = False
 
     # 1. Try RomM's native LibretroThumbnailsService listing + JaroWinkler fuzzy matcher
     try:
@@ -753,9 +775,12 @@ async def _fetch_libretro_cover_bytes(
             for url in art_urls:
                 try:
                     resp = await client.get(url)
-                    if resp.status_code == 200 and resp.content.startswith(b"\x89PNG"):
-                        return resp.content
+                    if resp.status_code == 200 and _detect_image_ext(resp.content):
+                        return resp.content, False
+                    if resp.status_code in {429, 500, 502, 503, 504}:
+                        had_transient_error = True
                 except Exception:
+                    had_transient_error = True
                     continue
     except Exception:
         pass
@@ -770,36 +795,133 @@ async def _fetch_libretro_cover_bytes(
         for url in urls:
             try:
                 resp = await client.get(url)
-                if resp.status_code == 200 and resp.content.startswith(b"\x89PNG"):
-                    return resp.content
+                if resp.status_code == 200 and _detect_image_ext(resp.content):
+                    return resp.content, False
+                if resp.status_code in {429, 500, 502, 503, 504}:
+                    had_transient_error = True
             except Exception:
+                had_transient_error = True
                 continue
-    return None
+    return None, had_transient_error
+
+
+async def _fetch_multi_source_cover_bytes(
+    client: httpx2.AsyncClient,
+    system_name: str,
+    file_name: str,
+    platform_igdb_id: int | None = None,
+    platform_slug: str = "",
+    platform_ss_id: int | None = None,
+) -> tuple[bytes | None, bool]:
+    """Fetch cover from Libretro first, falling back to LaunchBox, IGDB, SteamGridDB, and ScreenScraper."""
+    content, had_error = await _fetch_libretro_cover_bytes(client, system_name, file_name)
+    if content:
+        return content, False
+
+    clean_title = _clean_title_for_tw(Path(file_name).stem)
+    if not clean_title:
+        return None, had_error
+
+    # Fallback 1: LaunchBox
+    if platform_slug:
+        try:
+            from handler.metadata import launchbox_handler
+
+            if launchbox_handler.is_enabled():
+                lb_rom = await launchbox_handler.get_rom(file_name, platform_slug)
+                cover_url = lb_rom.get("url_cover") if isinstance(lb_rom, dict) else None
+                if cover_url:
+                    r = await client.get(str(cover_url))
+                    if r.status_code == 200 and _detect_image_ext(r.content):
+                        return r.content, False
+        except Exception as exc:
+            log.debug(f"Minerva: LaunchBox cover fallback failed for {clean_title}: {exc}")
+
+    # Fallback 2: IGDB
+    if platform_igdb_id:
+        try:
+            from handler.metadata.igdb_handler import IGDBHandler
+
+            igdb = IGDBHandler()
+            if igdb.is_enabled():
+                res = await igdb._search_rom(clean_title, platform_igdb_id, with_game_type=True)
+                if not res:
+                    res = await igdb._search_rom(clean_title, platform_igdb_id)
+                cover_url = ((res or {}).get("cover") or {}).get("url") or ""
+                if cover_url:
+                    if cover_url.startswith("//"):
+                        cover_url = f"https:{cover_url}"
+                    cover_url = cover_url.replace("t_thumb", "t_cover_big")
+                    r = await client.get(cover_url)
+                    if r.status_code == 200 and _detect_image_ext(r.content):
+                        return r.content, False
+        except Exception as exc:
+            log.debug(f"Minerva: IGDB cover fallback failed for {clean_title}: {exc}")
+
+    # Fallback 3: SteamGridDB
+    try:
+        from handler.metadata.sgdb_handler import SGDBHandler
+
+        sgdb = SGDBHandler()
+        if sgdb.is_enabled():
+            sgdb_rom = await sgdb.get_details_by_names([clean_title])
+            cover_url = sgdb_rom.get("url_cover") if isinstance(sgdb_rom, dict) else None
+            if cover_url:
+                r = await client.get(str(cover_url))
+                if r.status_code == 200 and _detect_image_ext(r.content):
+                    return r.content, False
+    except Exception as exc:
+        log.debug(f"Minerva: SteamGridDB cover fallback failed for {clean_title}: {exc}")
+
+    # Fallback 4: ScreenScraper
+    if platform_ss_id:
+        try:
+            from handler.metadata.ss_handler import SSHandler, build_ss_rom
+
+            ss = SSHandler()
+            if ss.is_enabled():
+                res = await ss._search_rom(clean_title, platform_ss_id)
+                if res and res.get("id"):
+                    ss_rom = build_ss_rom(ss, res)
+                    cover_url = ss_rom.get("url_cover") if isinstance(ss_rom, dict) else None
+                    if cover_url:
+                        r = await client.get(str(cover_url))
+                        if r.status_code == 200 and _detect_image_ext(r.content):
+                            return r.content, False
+        except Exception as exc:
+            log.debug(f"Minerva: ScreenScraper cover fallback failed for {clean_title}: {exc}")
+
+    return None, had_error
 
 
 async def get_or_fetch_cover(system_name: str, file_name: str) -> Path | None:
-    """Return cached Libretro boxart/snap PNG path, fetching on cache miss."""
+    """Return cached cover image path, fetching from multi-source on cache miss."""
     if not system_name or not file_name:
         return None
     stem = _libretro_sanitize_stem(file_name)
     key = hashlib.sha1(f"v3:{system_name}/{stem}".encode("utf-8")).hexdigest()
     covers = _covers_dir()
-    img_path = covers / f"{key}.png"
+    cached = _find_cached_cover(covers, key)
     miss_path = covers / f"{key}.miss"
 
-    if img_path.is_file():
-        return img_path
+    if cached is not None:
+        return cached
     if miss_path.is_file() and (time.time() - miss_path.stat().st_mtime) < 86400:
         return None
 
-    async with httpx2.AsyncClient(follow_redirects=True, timeout=10.0) as client:
-        content = await _fetch_libretro_cover_bytes(client, system_name, file_name)
+    async with httpx2.AsyncClient(follow_redirects=True, timeout=15.0) as client:
+        content, had_error = await _fetch_multi_source_cover_bytes(
+            client, system_name, file_name
+        )
         if content:
-            img_path.write_bytes(content)
+            ext = _detect_image_ext(content) or ".png"
+            out_path = covers / f"{key}{ext}"
+            out_path.write_bytes(content)
             miss_path.unlink(missing_ok=True)
-            return img_path
+            return out_path
 
-    miss_path.touch()
+    if not had_error:
+        miss_path.touch()
     return None
 
 
@@ -850,9 +972,8 @@ def get_cover_prefetch_status(platform_id: int) -> dict[str, Any]:
     for system_name, file_name in targets:
         stem = _libretro_sanitize_stem(file_name)
         key = hashlib.sha1(f"v3:{system_name}/{stem}".encode("utf-8")).hexdigest()
-        img_path = covers / f"{key}.png"
         miss_path = covers / f"{key}.miss"
-        if img_path.is_file():
+        if _find_cached_cover(covers, key) is not None:
             ready += 1
         elif miss_path.is_file() and (now - miss_path.stat().st_mtime) < 86400:
             miss += 1
@@ -876,36 +997,65 @@ async def _run_cover_prefetch(platform_id: int) -> None:
     targets = _list_platform_cover_targets(platform_id)
     if not targets:
         return
+    platform_igdb_id: int | None = None
+    platform_slug: str = ""
+    platform_ss_id: int | None = None
+    try:
+        from sqlalchemy import select
+        from handler.database.base_handler import sync_session
+        from models import Platform
+
+        with sync_session.begin() as session:
+            prow = session.execute(
+                select(Platform.igdb_id, Platform.slug, Platform.ss_id).where(
+                    Platform.id == platform_id
+                )
+            ).first()
+            if prow:
+                platform_igdb_id, platform_slug, platform_ss_id = prow
+    except Exception:
+        platform_igdb_id = None
+        platform_slug = ""
+        platform_ss_id = None
+
     covers = _covers_dir()
     now = time.time()
-    pending: list[tuple[str, str, Path, Path]] = []
+    pending: list[tuple[str, str, str, Path]] = []
     for system_name, file_name in targets:
         stem = _libretro_sanitize_stem(file_name)
         key = hashlib.sha1(f"v3:{system_name}/{stem}".encode("utf-8")).hexdigest()
-        img_path = covers / f"{key}.png"
         miss_path = covers / f"{key}.miss"
-        if img_path.is_file():
+        if _find_cached_cover(covers, key) is not None:
             continue
         if miss_path.is_file() and (now - miss_path.stat().st_mtime) < 86400:
             continue
-        pending.append((system_name, file_name, img_path, miss_path))
+        pending.append((system_name, file_name, key, miss_path))
 
     if not pending:
         return
 
-    sem = asyncio.Semaphore(10)
-    async with httpx2.AsyncClient(follow_redirects=True, timeout=8.0) as client:
-        async def _fetch_one(system_name: str, file_name: str, img_path: Path, miss_path: Path) -> None:
+    sem = asyncio.Semaphore(8)
+    async with httpx2.AsyncClient(follow_redirects=True, timeout=15.0) as client:
+        async def _fetch_one(system_name: str, file_name: str, key: str, miss_path: Path) -> None:
             async with sem:
-                content = await _fetch_libretro_cover_bytes(client, system_name, file_name)
+                content, had_error = await _fetch_multi_source_cover_bytes(
+                    client,
+                    system_name,
+                    file_name,
+                    platform_igdb_id=platform_igdb_id,
+                    platform_slug=platform_slug or "",
+                    platform_ss_id=platform_ss_id,
+                )
                 if content:
-                    img_path.write_bytes(content)
+                    ext = _detect_image_ext(content) or ".png"
+                    (covers / f"{key}{ext}").write_bytes(content)
                     miss_path.unlink(missing_ok=True)
                     return
-                miss_path.touch()
+                if not had_error:
+                    miss_path.touch()
 
         await asyncio.gather(
-            *(_fetch_one(s, f, ip, mp) for s, f, ip, mp in pending),
+            *(_fetch_one(s, f, k, mp) for s, f, k, mp in pending),
             return_exceptions=True,
         )
 
@@ -1942,43 +2092,64 @@ def _mark_or_scan_imported_rom(
     try:
         from handler.database import db_rom_handler
 
-        if rom_id:
-            db_rom_handler.update_rom(
-                int(rom_id),
-                {"missing_from_fs": False, "fs_size_bytes": file_size},
-            )
-            _ensure_rom_file_record(int(rom_id), platform_folder, dest_path, file_size)
-            return
-
-        from sqlalchemy import select
-        from handler.database.base_handler import sync_session
-        from models import Platform, Rom
-
+        target_rom_id: int | None = int(rom_id) if rom_id else None
         platform_id: int | None = None
-        matched_rom_id: int | None = None
-        with sync_session.begin() as session:
-            platform = session.scalars(
-                select(Platform).where(Platform.fs_slug == platform_folder)
-            ).first()
-            if platform:
-                platform_id = platform.id
-                rom = session.scalars(
-                    select(Rom).where(
-                        Rom.platform_id == platform.id,
-                        Rom.fs_name == dest_path.name,
-                    )
-                ).first()
-                if rom:
-                    matched_rom_id = rom.id
 
-        if matched_rom_id:
+        if target_rom_id is None:
+            from sqlalchemy import select
+            from handler.database.base_handler import sync_session
+            from models import Platform, Rom
+
+            with sync_session.begin() as session:
+                platform = session.scalars(
+                    select(Platform).where(Platform.fs_slug == platform_folder)
+                ).first()
+                if platform:
+                    platform_id = platform.id
+                    rom = session.scalars(
+                        select(Rom).where(
+                            Rom.platform_id == platform.id,
+                            Rom.fs_name == dest_path.name,
+                        )
+                    ).first()
+                    if rom:
+                        target_rom_id = rom.id
+
+        if target_rom_id is not None:
             db_rom_handler.update_rom(
-                matched_rom_id,
+                target_rom_id,
                 {"missing_from_fs": False, "fs_size_bytes": file_size},
             )
-            _ensure_rom_file_record(
-                matched_rom_id, platform_folder, dest_path, file_size
-            )
+            _ensure_rom_file_record(target_rom_id, platform_folder, dest_path, file_size)
+            try:
+                from sqlalchemy import select
+                from handler.database.base_handler import sync_session
+                from models import Rom
+
+                with sync_session.begin() as session:
+                    rrow = session.execute(
+                        select(Rom.platform_id, Rom.path_cover_small).where(
+                            Rom.id == target_rom_id
+                        )
+                    ).first()
+                if rrow and rrow[0] and not rrow[1]:
+                    from endpoints.sockets.scan import scan_platforms
+                    from handler.scan.sources import (
+                        ScanType,
+                        get_enabled_metadata_sources,
+                    )
+
+                    sources = get_enabled_metadata_sources()
+                    if sources:
+                        asyncio.create_task(
+                            scan_platforms(
+                                platform_ids=[int(rrow[0])],
+                                metadata_sources=sources,
+                                scan_type=ScanType.QUICK,
+                            )
+                        )
+            except Exception:
+                pass
             return
 
         if platform_id:
