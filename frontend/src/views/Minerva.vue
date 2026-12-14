@@ -152,7 +152,7 @@ onUnmounted(() => {
   <div class="r-taskmgr">
     <header class="r-taskmgr__header">
       <div>
-        <h1 class="r-taskmgr__title">Minerva BT 任務總管</h1>
+        <h1 class="r-taskmgr__title">BT任務總管</h1>
         <p class="r-taskmgr__subtitle">
           集中監控 Aria2 BT 下載進度，支援暫停、繼續與取消；下載完成會自動移入對應平台並標記為本地已有 ROM。
         </p>

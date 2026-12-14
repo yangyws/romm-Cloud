@@ -1172,10 +1172,17 @@ def _repair_legacy_cover_urls_and_misses() -> None:
 
 
 async def run_periodic_all_platforms_cover_prefetch() -> None:
-    """Background loop that periodically prefetches missing covers across all platforms."""
+    """Background loop that periodically warms cloud catalog, prefetches covers, and syncs zh-TW."""
     await asyncio.sleep(45)
     while True:
         try:
+            try:
+                cfg = cloud_archive_minerva.get_cloud_source_config()
+                if cfg.is_enabled:
+                    await fetch_online_catalog(force_refresh=False)
+            except Exception as exc:
+                log.debug(f"Minerva: background catalog warmup skipped: {exc}")
+
             await asyncio.to_thread(_repair_legacy_cover_urls_and_misses)
             from sqlalchemy import distinct, select
             from handler.database.base_handler import sync_session

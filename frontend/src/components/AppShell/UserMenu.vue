@@ -236,7 +236,7 @@ async function onLogout() {
         v-if="canUpload && minervaCloudEnabled"
         :to="{ name: ROUTES.MINERVA }"
         icon="mdi-download-network-outline"
-        label="Minerva BT 任務總管"
+        label="BT任務總管"
         @click="open = false"
       />
       <RMenuItem

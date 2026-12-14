@@ -102,7 +102,7 @@ const groups = computed<Group[]>(() => {
         },
         {
           icon: "mdi-download-network-outline",
-          label: "Minerva BT 任務總管",
+          label: "BT任務總管",
           to: { name: ROUTES.MINERVA },
           visible: scopes.value.includes("roms.write") && minervaCloudEnabled.value,
         },

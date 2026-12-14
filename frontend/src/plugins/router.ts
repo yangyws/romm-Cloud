@@ -233,7 +233,7 @@ const routes = [
             path: "minerva",
             name: ROUTES.MINERVA,
             meta: {
-              title: "Minerva BT 任務總管",
+              title: "BT任務總管",
               fill: "desktop",
             },
             component: routeComponent(ROUTES.MINERVA),
