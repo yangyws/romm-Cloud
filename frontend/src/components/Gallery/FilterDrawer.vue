@@ -209,11 +209,11 @@ const baseBoolFilters: BoolFilterConfig[] = [
     value: filterPlayables,
   },
   {
-    label: "有雲端（未下載）",
+    label: "雲端 (Cloud)",
     icon: "mdi-cloud-outline",
     yesIcon: "mdi-cloud-outline",
     noIcon: "mdi-harddisk",
-    yesAria: "只顯示有雲端（未下載）",
+    yesAria: "只顯示雲端 (Cloud)",
     noAria: "只顯示本地已有 ROM",
     value: filterMissing,
   },
