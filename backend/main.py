@@ -95,21 +95,28 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
         # Relay backend log lines to admin Socket.IO clients in real time.
         log_forwarder_task: asyncio.Task[None] | None = None
+        cover_prefetch_loop_task: asyncio.Task[None] | None = None
         if not IS_PYTEST_RUN:
             from endpoints.sockets.logs import start_log_forwarder
+            from handler.minerva_handler import (
+                run_periodic_all_platforms_cover_prefetch,
+            )
 
             log_forwarder_task = asyncio.create_task(start_log_forwarder())
+            cover_prefetch_loop_task = asyncio.create_task(
+                run_periodic_all_platforms_cover_prefetch()
+            )
 
         try:
             yield
         finally:
             await activity_handler.flush_refresh()
-            if log_forwarder_task is not None:
-                log_forwarder_task.cancel()
-                # Await the cancellation so the forwarder's cleanup (pubsub
-                # close, lock release) finishes before shutdown completes.
-                with suppress(asyncio.CancelledError):
-                    await log_forwarder_task
+            for bg_task in (log_forwarder_task, cover_prefetch_loop_task):
+                if bg_task is not None:
+                    bg_task.cancel()
+                    # Await the cancellation so cleanup finishes before shutdown completes.
+                    with suppress(asyncio.CancelledError):
+                        await bg_task
 
 
 init_sentry()

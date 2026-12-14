@@ -1113,6 +1113,102 @@ def start_cover_prefetch(platform_id: int) -> dict[str, Any]:
     return get_cover_prefetch_status(platform_id)
 
 
+def _repair_legacy_cover_urls_and_misses() -> None:
+    """One-time migration for v4 multi-source covers: fix PS3/PSVita system tags and clear old .miss."""
+    covers = _covers_dir()
+    marker = covers / ".v4_multisource_migrated"
+    if marker.is_file():
+        return
+    try:
+        for p in covers.glob("*.miss"):
+            p.unlink(missing_ok=True)
+    except Exception:
+        pass
+    try:
+        from sqlalchemy import select, update
+        from handler.database.base_handler import sync_session
+        from models import Platform, Rom
+
+        with sync_session.begin() as session:
+            plats = session.execute(
+                select(Platform.id, Platform.slug, Platform.fs_slug)
+            ).all()
+            for pid, pslug, pfsslug in plats:
+                low = f"{pslug or ''} {pfsslug or ''}".lower()
+                target_sys = ""
+                if "vita" in low or "psvita" in low:
+                    target_sys = "Sony - PlayStation Vita"
+                elif "ps3" in low or "playstation 3" in low or "playstation-3" in low:
+                    target_sys = "Sony - PlayStation 3"
+                if not target_sys:
+                    continue
+                rows = session.execute(
+                    select(Rom.id, Rom.url_cover).where(
+                        Rom.platform_id == pid,
+                        Rom.url_cover.like("%system=Sony%20-%20PlayStation%"),
+                    )
+                ).all()
+                updates = []
+                for rid, u in rows:
+                    if not u or "PlayStation%203" in u or "PlayStation%20Vita" in u:
+                        continue
+                    updates.append(
+                        {
+                            "id": rid,
+                            "url_cover": u.replace(
+                                "system=Sony%20-%20PlayStation",
+                                f"system={quote(target_sys, safe='')}",
+                            ),
+                        }
+                    )
+                if updates:
+                    session.execute(update(Rom), updates)
+    except Exception as exc:
+        log.warning(f"Minerva: legacy cover URL repair warning: {exc}")
+    try:
+        marker.touch()
+    except Exception:
+        pass
+
+
+async def run_periodic_all_platforms_cover_prefetch() -> None:
+    """Background loop that periodically prefetches missing covers across all platforms."""
+    await asyncio.sleep(45)
+    while True:
+        try:
+            await asyncio.to_thread(_repair_legacy_cover_urls_and_misses)
+            from sqlalchemy import distinct, select
+            from handler.database.base_handler import sync_session
+            from models import Rom
+
+            with sync_session.begin() as session:
+                platform_ids = [
+                    int(pid)
+                    for pid in session.scalars(
+                        select(distinct(Rom.platform_id)).where(
+                            Rom.url_cover.like("/api/minerva/cover%")
+                        )
+                    ).all()
+                    if pid is not None
+                ]
+
+            for pid in sorted(platform_ids):
+                task = _COVER_PREFETCH_TASKS.get(pid)
+                if task and not task.done():
+                    try:
+                        await task
+                    except Exception:
+                        pass
+                else:
+                    await _run_cover_prefetch(pid)
+                await asyncio.sleep(2)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning(f"Minerva: periodic all-platform cover prefetch error: {exc}")
+        await asyncio.sleep(6 * 3600)
+
+
 # ── Library platform folders & Aria2 download lifecycle ──────────────────────
 
 
