@@ -1003,7 +1003,7 @@ async def _run_cover_prefetch(platform_id: int) -> None:
     try:
         from sqlalchemy import select
         from handler.database.base_handler import sync_session
-        from models import Platform
+        from models.platform import Platform
 
         with sync_session.begin() as session:
             prow = session.execute(
@@ -1064,7 +1064,8 @@ def _backfill_missing_cover_urls(platform_id: int) -> None:
     """Populate `/api/minerva/cover` URLs for cloud ROMs that were synced before full platform rules."""
     from sqlalchemy import or_, select, update
     from handler.database.base_handler import sync_session
-    from models import Platform, Rom
+    from models.platform import Platform
+    from models.rom import Rom
 
     with sync_session.begin() as session:
         prow = session.execute(
@@ -1127,7 +1128,8 @@ def _repair_legacy_cover_urls_and_misses() -> None:
     try:
         from sqlalchemy import select, update
         from handler.database.base_handler import sync_session
-        from models import Platform, Rom
+        from models.platform import Platform
+        from models.rom import Rom
 
         with sync_session.begin() as session:
             plats = session.execute(
@@ -1186,7 +1188,7 @@ async def run_periodic_all_platforms_cover_prefetch() -> None:
             await asyncio.to_thread(_repair_legacy_cover_urls_and_misses)
             from sqlalchemy import distinct, select
             from handler.database.base_handler import sync_session
-            from models import Rom
+            from models.rom import Rom
 
             with sync_session.begin() as session:
                 platform_ids = [
@@ -2219,7 +2221,8 @@ def _mark_or_scan_imported_rom(
         if target_rom_id is None:
             from sqlalchemy import select
             from handler.database.base_handler import sync_session
-            from models import Platform, Rom
+            from models.platform import Platform
+            from models.rom import Rom
 
             with sync_session.begin() as session:
                 platform = session.scalars(
@@ -2245,7 +2248,7 @@ def _mark_or_scan_imported_rom(
             try:
                 from sqlalchemy import select
                 from handler.database.base_handler import sync_session
-                from models import Rom
+                from models.rom import Rom
 
                 with sync_session.begin() as session:
                     rrow = session.execute(
@@ -2762,7 +2765,7 @@ def _resolve_zh_sources_for_platform(
 
     from sqlalchemy import select
     from handler.database.base_handler import sync_session
-    from models import Platform
+    from models.platform import Platform
 
     with sync_session.begin() as session:
         prow = session.execute(
