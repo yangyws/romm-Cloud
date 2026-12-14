@@ -6,7 +6,7 @@
   <p><b>語言 / Language：</b> <a href="README.md">English</a> | <a href="README.zh-TW.md">繁體中文</a></p>
 
   <h3 style="font-size: 25px;">
-    美觀、強大的自架復古遊戲 ROM 管理器與遊玩平台（<code>romm-minerva-bt</code> 雲端 BT 擴充版）
+    美觀、強大的自架復古遊戲 ROM 管理器與遊玩平台（<code>romm-CloudBtDw</code> 雲端 BT 擴充版）
   </h3>
 </div>
 
@@ -22,31 +22,33 @@
 
 ---
 
-# 🚀 `romm-minerva-bt` 專屬擴充：雲端 BT 按需下載系統
+# 🚀 `romm-CloudBtDw` 專屬擴充：雲端清單與 BT 按需下載模組
 
-本分支（`yangyws/romm-minerva-bt`）基於官方 [RomM (`rommapp/romm`)](https://github.com/rommapp/romm) 打造，除了完整保留原版所有功能外，額外整合了 **Minerva 雲端遊戲清單 + Aria2 單檔按需 BT 下載** 與 **外部掌機 App（如 [R-Shop-zh](https://github.com/yangyws/R-Shop)）遠端控制 API**：
+本分支（`yangyws/romm-CloudBtDw`）基於官方 [RomM (`rommapp/romm`)](https://github.com/rommapp/romm) 打造，完整保留原版所有功能，並額外提供**可插拔的雲端清單獨立模組 + Aria2 單檔按需 BT 下載**、**台灣繁體中文名稱對照**與 **外部掌機 App（如 [R-Shop-zh](https://github.com/yangyws/R-Shop)）遠端控制 API**：
 
-- **雲端遊戲清單直接整合進遊戲庫**：在遊戲庫與各平台內以膠囊按鈕非同步勾選 Minerva 雲端清單，直接匯入遊戲庫（`missing_from_fs=True`）且**不佔用 NAS 磁碟空間**；卡片右上角以高對比「雲端／本地」徽章區分，並支援雲端篩選。
-- **單檔按需 Aria2 BT 下載（零做種）**：透過 `bt-metadata-only` 兩階段解析與單檔選取，只下載點擊的那一款遊戲，不抓整包種子、不長期做種；內建 **Minerva BT 任務總管**，即時顯示進度、下載速度、剩餘時間，支援暫停／繼續／取消。下載完成後自動搬移至對應平台資料夾、更新 `RomFile` 並即時將卡片由「雲端」翻轉為「本地」。
-- **封面非同步背景預載**：各平台支援封面背景預載，提供 `已下載 / 總數` 進度條、即時下載速度與預估剩餘時間。
-- **外部 App API 整合（完整支援 [R-Shop-zh](https://github.com/yangyws/R-Shop)）**：
+- **Minerva 雲端清單整合 BT P2P 下載**：在各平台獨立「Minerva 雲端清單」頁籤匯入雲端目錄，並以 Aria2 進行單檔按需 BT P2P 下載（`seed-time=0` 下載完成即停種），支援任務總管暫停／繼續／取消與一鍵清除已完成紀錄。
+- **預設停用，未啟用與原版一樣**：未設定雲端來源網址前，所有雲端清單與 BT 相關介面皆自動隱藏，使用體驗與原版 RomM 完全一致。
+- **5 大來源封面補齊與每 6 小時全平台背景定期預載**：依序支援 **Libretro → LaunchBox → IGDB → SteamGridDB → ScreenScraper** 補抓封面，啟動後每 6 小時自動在背景巡檢全平台補齊缺漏封面。
+- **「繁體中文對照」獨立頁籤（含定期背景補全）**：內建 `opencc`（`s2twp`）與台灣遊戲譯名修正表，支援逐一比對各平台 CSV SHA 異動與明細顯示，並每 6 小時於背景自動檢查來源與補全中文名稱。
+- **免責與合規聲明**：本專案僅為通用開源管理工具與 Aria2 任務介面，**不內建、亦不提供任何第三方網站網址、種子檔案或受版權保護的 ROM**；請僅用於個人合法備份、開源／公有領域（Public Domain）與自製（Homebrew）遊戲內容，並僅限私人區網或 Tailscale 內網環境使用。
 
 | 方法 | 端點 | 說明 |
 | :--- | :--- | :--- |
-| `POST` | `/api/minerva/download-rom/{rom_id}` | 依 `rom_id` 自動比對 Minerva 索引並啟動 NAS Aria2 單檔 BT 下載，回傳任務 `gid` |
+| `POST` | `/api/minerva/download-rom/{rom_id}` | 依 `rom_id` 自動比對雲端索引並啟動 NAS Aria2 單檔 BT 下載，回傳任務 `gid` |
 | `GET` | `/api/minerva/tasks` | 查詢目前 Aria2 BT 任務、下載進度、速度與狀態（可帶 `?platform_folder=` 篩選） |
 | `POST` | `/api/minerva/tasks/{gid}/pause` | 暫停指定 `gid` 的 BT 下載任務 |
 | `POST` | `/api/minerva/tasks/{gid}/resume` | 繼續指定 `gid` 的 BT 下載任務 |
 | `DELETE` | `/api/minerva/tasks/{gid}` | 取消並移除指定 `gid` 的 BT 下載任務 |
-| `GET` | `/api/minerva/rom-availability/{rom_id}` | 查詢指定 `rom_id` 是否具備 Minerva 雲端索引 |
-| `POST` | `/api/minerva/library/rename-zh` | 批次將指定平台或清單內的 ROM 名稱更新為繁體中文對照名稱 |
+| `DELETE` | `/api/minerva/tasks/clear-finished` | 依 `scope=completed\|error\|finished` 批次清除已入庫或失敗紀錄 |
+| `GET` | `/api/minerva/rom-availability/{rom_id}` | 查詢指定 `rom_id` 是否具備雲端索引 |
+| `POST` | `/api/minerva/library/sync-tw-names` | 依單一平台或全平台逐一檢查 CSV SHA 並同步台灣繁體中文名稱 |
 
 ### Docker 映像檔部署（GHCR）
 
 ```yaml
 services:
   romm:
-    image: ghcr.io/yangyws/romm-minerva-bt:latest
+    image: ghcr.io/yangyws/romm-cloudbtdw:latest
     container_name: romm
     restart: unless-stopped
     environment:

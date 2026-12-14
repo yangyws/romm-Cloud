@@ -1202,6 +1202,24 @@ async def run_periodic_all_platforms_cover_prefetch() -> None:
                 else:
                     await _run_cover_prefetch(pid)
                 await asyncio.sleep(2)
+
+            if _zh_sync_task is None or _zh_sync_task.done():
+                try:
+                    tw_map, cross_aliases, _meta = await _ensure_tw_mapping_cache_with_meta(
+                        force_refresh=False,
+                        check_source_update=True,
+                        platform_id=None,
+                    )
+                    if tw_map or cross_aliases:
+                        await asyncio.to_thread(
+                            batch_rename_roms_zh,
+                            tw_map,
+                            None,
+                            cross_aliases,
+                            True,
+                        )
+                except Exception as exc:
+                    log.debug(f"Minerva: periodic zh-TW sync warning: {exc}")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
