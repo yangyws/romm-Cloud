@@ -1140,11 +1140,20 @@ async def _run_cover_prefetch(platform_id: int) -> None:
     from sqlalchemy import or_, select
     from handler.database.base_handler import sync_session
     from models.platform import Platform
-    from models.rom import Rom
+    from models.rom import Rom, RomSiblingGroup
 
     with sync_session.begin() as session:
         rom_rows = session.execute(
-            select(Rom.id, Rom.url_cover).where(
+            select(
+                Rom.id,
+                Rom.url_cover,
+                Rom.name,
+                Rom.fs_name_no_tags,
+                Rom.fs_name,
+                RomSiblingGroup.group_id,
+            )
+            .outerjoin(RomSiblingGroup, RomSiblingGroup.rom_id == Rom.id)
+            .where(
                 Rom.platform_id == platform_id,
                 Rom.url_cover.like("/api/minerva/cover%"),
                 or_(Rom.path_cover_small.is_(None), Rom.path_cover_small == ""),
@@ -1166,10 +1175,20 @@ async def _run_cover_prefetch(platform_id: int) -> None:
     covers = _covers_dir()
     now = time.time()
     pending: list[tuple[int, str, str, Path]] = []
-    for rid, ucov in rom_rows:
+    seen_group_keys: set[str] = set()
+    for rid, ucov, rname, rnotags, rfsname, gid in rom_rows:
         parsed = _parse_minerva_cover_url(ucov or "")
         if not parsed:
             continue
+        dedup_key = (
+            f"g:{gid}"
+            if gid is not None
+            else _canonical_group_id(rname or rnotags or rfsname or parsed[1])
+        )
+        if dedup_key:
+            if dedup_key in seen_group_keys:
+                continue
+            seen_group_keys.add(dedup_key)
         system_name, file_name = parsed
         stem = _libretro_sanitize_stem(file_name)
         key = hashlib.sha1(f"v3:{system_name}/{stem}".encode("utf-8")).hexdigest()
