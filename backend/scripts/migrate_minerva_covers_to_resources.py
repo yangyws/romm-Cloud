@@ -36,17 +36,19 @@ async def main() -> None:
     from models.rom import Rom
 
     covers_dir = minerva_handler._covers_dir()
-    print(f"[1/4] Covers cache dir: {covers_dir}")
+    print(f"[1/5] Covers cache dir: {covers_dir}", flush=True)
 
     with sync_session.begin() as session:
-        platform_ids = list(session.scalars(select(Platform.id)).all())
-    print(f"[2/4] Found {len(platform_ids)} platforms. Migrating covers to native resources/...")
+        platforms = session.execute(
+            select(Platform.id, Platform.name).order_by(Platform.id)
+        ).all()
+    print(f"[2/5] Found {len(platforms)} platforms. Migrating covers to native resources/...", flush=True)
 
     migrated = 0
     shared = 0
     failed = 0
 
-    for pid in platform_ids:
+    for p_idx, (pid, pname) in enumerate(platforms, start=1):
         with sync_session.begin() as session:
             rows = session.execute(
                 select(Rom.id, Rom.url_cover).where(
@@ -56,7 +58,10 @@ async def main() -> None:
                 )
             ).all()
 
-        for rid, ucov in rows:
+        print(f"  -> [{p_idx}/{len(platforms)}] {pname} (id={pid}): checking {len(rows)} cloud ROMs...", flush=True)
+        p_migrated = 0
+
+        for r_idx, (rid, ucov) in enumerate(rows, start=1):
             parsed = minerva_handler._parse_minerva_cover_url(ucov or "")
             if not parsed:
                 continue
@@ -91,21 +96,27 @@ async def main() -> None:
                         if rom.url_cover and rom.url_cover.startswith("/api/minerva/cover"):
                             rom.url_cover = ""
                         migrated += 1
+                        p_migrated += 1
+                        if p_migrated % 100 == 0:
+                            print(f"     ... {pname}: migrated {p_migrated}/{len(rows)}", flush=True)
             except Exception as exc:
                 failed += 1
-                print(f"  ! Failed rom {rid}: {exc}")
+                print(f"  ! Failed rom {rid}: {exc}", flush=True)
 
         # Regroup siblings and share existing covers across local & cloud ROMs
+        p_shared = 0
         try:
             with sync_session.begin() as session:
                 if hasattr(minerva_handler, "_regroup_platform_roms_by_title"):
                     minerva_handler._regroup_platform_roms_by_title(session, pid)
             if hasattr(minerva_handler, "_share_existing_covers_for_platform"):
-                shared += minerva_handler._share_existing_covers_for_platform(pid)
+                p_shared = minerva_handler._share_existing_covers_for_platform(pid)
+                shared += p_shared
         except Exception as exc:
-            print(f"  ! Regroup/share warning on platform {pid}: {exc}")
+            print(f"  ! Regroup/share warning on platform {pid}: {exc}", flush=True)
+        print(f"     ✓ {pname}: migrated={p_migrated}, shared={p_shared}", flush=True)
 
-    print(f"[3/4] Migrated {migrated} covers, shared {shared} sibling covers (failed: {failed}).")
+    print(f"[3/5] Migrated {migrated} covers, shared {shared} sibling covers (failed: {failed}).", flush=True)
 
     # Clean up old image files in minerva_covers/
     removed_files = 0
