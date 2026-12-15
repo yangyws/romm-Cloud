@@ -8,9 +8,10 @@ Run inside the RomM container on your NAS:
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
-from io import BytesIO
 from pathlib import Path
+import shutil
 import sys
 
 for candidate in (
@@ -24,17 +25,35 @@ for candidate in (
         break
 
 
-def _is_valid_image(content: bytes) -> bool:
-    if not content:
-        return False
-    try:
-        from PIL import Image
+def _write_cover_sync(
+    fs_resource_handler: object,
+    res_base: Path,
+    fs_rel: str,
+    cached_path: Path,
+    ext: str,
+) -> tuple[str, str] | None:
+    from PIL import Image
 
-        with Image.open(BytesIO(content)) as img:
-            img.verify()
-        return True
+    cover_dir = res_base / fs_rel / "cover"
+    cover_dir.mkdir(parents=True, exist_ok=True)
+    path_cover_l = cover_dir / f"big.{ext}"
+    path_cover_s = cover_dir / f"small.{ext}"
+    try:
+        shutil.copyfile(cached_path, path_cover_l)
+        with Image.open(path_cover_l) as img:
+            img.load()
+            fs_resource_handler.resize_cover_to_small(img, save_path=str(path_cover_s))
+        return (
+            str(path_cover_l.relative_to(res_base)),
+            str(path_cover_s.relative_to(res_base)),
+        )
     except Exception:
-        return False
+        for p in (path_cover_l, path_cover_s):
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return None
 
 
 async def main() -> None:
@@ -67,7 +86,10 @@ async def main() -> None:
     migrated = 0
     shared = 0
     skipped_bad = 0
-    plat_sem = asyncio.Semaphore(4)
+    plat_sem = asyncio.Semaphore(8)
+    res_base = Path(fs_resource_handler.base_path)
+    pool = ThreadPoolExecutor(max_workers=16)
+    loop = asyncio.get_running_loop()
 
     async def _process_platform(p_idx: int, pid: int, pname: str) -> None:
         nonlocal migrated, shared, skipped_bad
@@ -149,30 +171,29 @@ async def main() -> None:
                     if rom is None:
                         return
                     async with sem:
-                        try:
-                            content = cached_path.read_bytes()
-                            if not _is_valid_image(content):
-                                skipped_bad += 1
-                                return
-                            ext = (
-                                cached_path.suffix.lstrip(".")
-                                or minerva_handler._detect_image_ext(content).lstrip(".")
-                                or "png"
-                            )
-                            path_cover_l, path_cover_s = await fs_resource_handler.store_artwork(
-                                rom, BytesIO(content), ext
-                            )
-                            if path_cover_s or path_cover_l:
-                                patch: dict[str, object] = {"id": rid, "has_cover": True}
-                                if path_cover_s:
-                                    patch["path_cover_s"] = path_cover_s
-                                if path_cover_l:
-                                    patch["path_cover_l"] = path_cover_l
-                                if rom.url_cover and rom.url_cover.startswith("/api/minerva/cover"):
-                                    patch["url_cover"] = ""
-                                updates.append(patch)
-                        except Exception:
+                        ext = (cached_path.suffix.lstrip(".") or "png").lower()
+                        res = await loop.run_in_executor(
+                            pool,
+                            _write_cover_sync,
+                            fs_resource_handler,
+                            res_base,
+                            rom.fs_resources_path,
+                            cached_path,
+                            ext,
+                        )
+                        if res is None:
                             skipped_bad += 1
+                            return
+                        path_cover_l, path_cover_s = res
+                        patch: dict[str, object] = {
+                            "id": rid,
+                            "has_cover": True,
+                            "path_cover_s": path_cover_s,
+                            "path_cover_l": path_cover_l,
+                        }
+                        if rom.url_cover and rom.url_cover.startswith("/api/minerva/cover"):
+                            patch["url_cover"] = ""
+                        updates.append(patch)
 
                 await asyncio.gather(*(_process_one(rid, cp) for rid, cp in batch))
 
@@ -198,6 +219,7 @@ async def main() -> None:
     await asyncio.gather(
         *(_process_platform(p_idx, pid, pname) for p_idx, (pid, pname) in enumerate(platforms, start=1))
     )
+    pool.shutdown(wait=True)
 
     print(
         f"[3/5] Migrated {migrated} covers, shared {shared} sibling covers (skipped corrupt: {skipped_bad}).",
