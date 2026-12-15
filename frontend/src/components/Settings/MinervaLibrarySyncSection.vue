@@ -154,7 +154,11 @@ async function loadCloudConfig() {
 async function saveCloudConfig(clearUrl = false) {
   savingCloudConfig.value = true;
   try {
-    const { data } = await api.post<{ enabled: boolean; archive_url: string }>(
+    const { data } = await api.post<{
+      enabled: boolean;
+      archive_url: string;
+      cleared_missing?: number;
+    }>(
       "/minerva/config",
       {
         archive_url: clearUrl ? "" : cloudConfig.value.archive_url,
@@ -167,12 +171,17 @@ async function saveCloudConfig(clearUrl = false) {
       },
     );
     cloudEnabled.value = Boolean(data.enabled);
-  setMinervaCloudEnabled(cloudEnabled.value);
+    setMinervaCloudEnabled(cloudEnabled.value);
     if (clearUrl) {
       cloudConfig.value.archive_url = "";
       catalog.value = [];
       selectedCatalogPath.value = "";
-      snackbar.success("已停用並清除雲端清單網址");
+      const cleared = data.cleared_missing ?? 0;
+      snackbar.success(
+        cleared > 0
+          ? `已停用並清除 ${cleared} 筆未下載雲端資料（本地已下載 ROM 均保留）`
+          : "已停用並清除雲端清單網址",
+      );
     } else {
       snackbar.success("已儲存雲端清單設定，正在載入目錄...");
       await bootstrap();
