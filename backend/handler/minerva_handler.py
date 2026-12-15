@@ -1776,6 +1776,75 @@ def _sync_minerva_sibling_groups(
         sibling_groups.regroup(session, changed_ids)
 
 
+def _regroup_platform_roms_by_title(session: Any, platform_id: int) -> None:
+    """Group ROMs in the same platform sharing any canonical title (zh/en/alias/filename)."""
+    from sqlalchemy import select
+    from models.rom import Rom
+
+    all_platform_roms = session.execute(
+        select(
+            Rom.id,
+            Rom.name,
+            Rom.fs_name_no_tags,
+            Rom.fs_name,
+            Rom.manual_metadata,
+        ).where(Rom.platform_id == platform_id)
+    ).all()
+    n = len(all_platform_roms)
+    if n < 2:
+        return
+    parent = list(range(n))
+
+    def _uf_find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def _uf_union(a: int, b: int) -> None:
+        ra, rb = _uf_find(a), _uf_find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    token_owner: dict[str, int] = {}
+    row_keys: list[str] = []
+    for idx, (_rid, rname, rnotags, rfsname, rmanual) in enumerate(all_platform_roms):
+        alts = (
+            [str(a).strip() for a in (rmanual.get("alternative_names") or []) if str(a).strip()]
+            if isinstance(rmanual, dict)
+            else []
+        )
+        cands = [rname or "", rnotags or "", rfsname or "", *alts]
+        primary_key = _canonical_group_id(rname or rnotags or rfsname or "")
+        row_keys.append(primary_key)
+        for cand in cands:
+            ck = _canonical_group_id(cand)
+            if not ck:
+                continue
+            owner = token_owner.get(ck)
+            if owner is None:
+                token_owner[ck] = idx
+            else:
+                _uf_union(owner, idx)
+
+    comp_buckets: dict[int, list[int]] = {}
+    for idx in range(n):
+        comp_buckets.setdefault(_uf_find(idx), []).append(idx)
+
+    multi_pairs: list[tuple[int, str]] = []
+    for root_idx, idxs in comp_buckets.items():
+        if len(idxs) < 2:
+            continue
+        gkey = row_keys[root_idx] or next((row_keys[i] for i in idxs if row_keys[i]), "")
+        if not gkey:
+            continue
+        for i in idxs:
+            multi_pairs.append((all_platform_roms[i][0], gkey))
+
+    if multi_pairs:
+        _sync_minerva_sibling_groups(session, platform_id, multi_pairs)
+
+
 def _extract_region_tags(file_name: str) -> list[str]:
     regions: list[str] = []
     for tag in ("USA", "Japan", "Europe", "Taiwan", "China", "Hong Kong", "Asia", "World"):
@@ -1903,57 +1972,8 @@ async def sync_catalog_to_library(
         session.info[FILTER_VALUES_BUMP_KEY] = True
 
         # Auto-group regional/revision variants of the same title in RomM's RomSiblingGroup
-        # Links both scraped Rom.name and filename-without-tags so local + cloud ROMs merge cleanly.
-        all_platform_roms = session.execute(
-            select(Rom.id, Rom.name, Rom.fs_name_no_tags, Rom.fs_name).where(
-                Rom.platform_id == platform.id
-            )
-        ).all()
-        n = len(all_platform_roms)
-        parent = list(range(n))
-
-        def _uf_find(x: int) -> int:
-            while parent[x] != x:
-                parent[x] = parent[parent[x]]
-                x = parent[x]
-            return x
-
-        def _uf_union(a: int, b: int) -> None:
-            ra, rb = _uf_find(a), _uf_find(b)
-            if ra != rb:
-                parent[rb] = ra
-
-        token_owner: dict[str, int] = {}
-        row_keys: list[str] = []
-        for idx, (_rid, rname, rnotags, rfsname) in enumerate(all_platform_roms):
-            primary_key = _canonical_group_id(rname or rnotags or rfsname or "")
-            row_keys.append(primary_key)
-            for cand in (rname or "", rnotags or "", rfsname or ""):
-                ck = _canonical_group_id(cand)
-                if not ck:
-                    continue
-                owner = token_owner.get(ck)
-                if owner is None:
-                    token_owner[ck] = idx
-                else:
-                    _uf_union(owner, idx)
-
-        comp_buckets: dict[int, list[int]] = {}
-        for idx in range(n):
-            comp_buckets.setdefault(_uf_find(idx), []).append(idx)
-
-        multi_pairs: list[tuple[int, str]] = []
-        for root_idx, idxs in comp_buckets.items():
-            if len(idxs) < 2:
-                continue
-            gkey = row_keys[root_idx] or next((row_keys[i] for i in idxs if row_keys[i]), "")
-            if not gkey:
-                continue
-            for i in idxs:
-                multi_pairs.append((all_platform_roms[i][0], gkey))
-
-        if multi_pairs:
-            _sync_minerva_sibling_groups(session, platform.id, multi_pairs)
+        # Links scraped Rom.name, zh-TW aliases, and filename-without-tags so local + cloud ROMs merge cleanly.
+        _regroup_platform_roms_by_title(session, platform.id)
 
     with _get_conn() as conn:
         conn.execute(
@@ -2139,11 +2159,18 @@ def batch_rename_roms_zh(
                         (rom.id, canon_keys[0])
                     )
 
-        for pid, pairs in platform_group_pairs.items():
-            _sync_minerva_sibling_groups(session, pid, pairs)
+        touched_pids = {rom.platform_id for rom in roms}
+        for pid in touched_pids:
+            _regroup_platform_roms_by_title(session, pid)
 
         if updated > 0:
             session.info[FILTER_VALUES_BUMP_KEY] = True
+
+    for pid in touched_pids:
+        try:
+            _share_existing_covers_for_platform(pid)
+        except Exception:
+            pass
 
     return {"updated": updated, "skipped": skipped, "updated_roms": updated_roms}
 
