@@ -49,6 +49,8 @@ export const routeComponents: Partial<Record<RouteName, RouteViewLoader>> = {
   [ROUTES.USER_INTERFACE]: () => import("@/views/Settings/UserInterface.vue"),
   [ROUTES.LIBRARY_MANAGEMENT]: () =>
     import("@/views/Settings/LibraryManagement.vue"),
+  [ROUTES.CLOUD_CATALOG]: () =>
+    import("@/views/Settings/CloudCatalog.vue"),
   [ROUTES.SCAN_SETTINGS]: () => import("@/views/Settings/ScanSettings.vue"),
   [ROUTES.CONVERSION_SETTINGS]: () =>
     import("@/views/Settings/ConversionSettings.vue"),

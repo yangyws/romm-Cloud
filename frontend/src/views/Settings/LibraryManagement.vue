@@ -7,7 +7,6 @@ import { useI18n } from "vue-i18n";
 import ConfigFileAlerts from "@/components/Settings/ConfigFileAlerts.vue";
 import ExcludedSection from "@/components/Settings/ExcludedSection.vue";
 import FolderMappingsSection from "@/components/Settings/FolderMappingsSection.vue";
-import MinervaLibrarySyncSection from "@/components/Settings/MinervaLibrarySyncSection.vue";
 import MissingFirmwareSection from "@/components/Settings/MissingFirmwareSection.vue";
 import MissingGamesSection from "@/components/Settings/MissingGamesSection.vue";
 import ZhTwSyncSection from "@/components/Settings/ZhTwSyncSection.vue";
@@ -16,13 +15,12 @@ import { RTabNav, type RTabNavItem } from "@/lib";
 
 const { t } = useI18n();
 
-type Tab = "mapping" | "excluded" | "missing" | "missing-firmware" | "minerva" | "zh-tw";
+type Tab = "mapping" | "excluded" | "missing" | "missing-firmware" | "zh-tw";
 const validTabs: readonly Tab[] = [
   "mapping",
   "excluded",
   "missing",
   "missing-firmware",
-  "minerva",
   "zh-tw",
 ];
 
@@ -50,11 +48,6 @@ const tabs = computed<RTabNavItem[]>(() => [
     icon: "mdi-memory",
   },
   {
-    id: "minerva",
-    label: "Minerva 雲端清單",
-    icon: "mdi-cloud-sync-outline",
-  },
-  {
     id: "zh-tw",
     label: "繁體中文對照",
     icon: "mdi-translate",
@@ -80,7 +73,6 @@ const tabModel = computed<string>({
     <ExcludedSection v-else-if="tab === 'excluded'" />
     <MissingGamesSection v-else-if="tab === 'missing'" />
     <MissingFirmwareSection v-else-if="tab === 'missing-firmware'" />
-    <MinervaLibrarySyncSection v-else-if="tab === 'minerva'" />
     <ZhTwSyncSection v-else-if="tab === 'zh-tw'" />
   </div>
 </template>

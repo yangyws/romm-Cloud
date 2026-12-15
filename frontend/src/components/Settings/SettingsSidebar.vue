@@ -113,6 +113,12 @@ const groups = computed<Group[]>(() => {
           visible: scopes.value.includes("platforms.write"),
         },
         {
+          icon: "mdi-cloud-sync-outline",
+          label: "雲端清單",
+          to: { name: ROUTES.CLOUD_CATALOG },
+          visible: scopes.value.includes("platforms.write"),
+        },
+        {
           icon: "mdi-magnify-scan",
           label: t("settings.scan-settings"),
           to: { name: ROUTES.SCAN_SETTINGS },

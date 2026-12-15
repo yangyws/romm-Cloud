@@ -281,6 +281,15 @@ const routes = [
             component: routeComponent(ROUTES.LIBRARY_MANAGEMENT),
           },
           {
+            path: "cloud-catalog",
+            name: ROUTES.CLOUD_CATALOG,
+            meta: {
+              title: "雲端清單",
+              bare: true,
+            },
+            component: routeComponent(ROUTES.CLOUD_CATALOG),
+          },
+          {
             path: "scan-settings",
             name: ROUTES.SCAN_SETTINGS,
             meta: {
