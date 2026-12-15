@@ -1003,6 +1003,7 @@ def get_cover_prefetch_status(platform_id: int) -> dict[str, Any]:
 async def _run_cover_prefetch(platform_id: int) -> None:
     try:
         _backfill_missing_cover_urls(platform_id)
+        _share_existing_covers_for_platform(platform_id)
     except Exception as exc:
         log.warning(f"Minerva: cover backfill warning for platform {platform_id}: {exc}")
     targets = _list_platform_cover_targets(platform_id)
@@ -1118,6 +1119,95 @@ def _backfill_missing_cover_urls(platform_id: int) -> None:
         ]
         if updates:
             session.execute(update(Rom), updates)
+
+
+def _share_existing_covers_for_platform(platform_id: int) -> int:
+    """Reuse an already-fetched cover (local or cloud) across sibling/same-title ROMs."""
+    from sqlalchemy import select, update
+    from handler.database.base_handler import sync_session
+    from models.rom import Rom, RomSiblingGroup
+
+    covers = _covers_dir()
+    with sync_session.begin() as session:
+        rows = session.execute(
+            select(
+                Rom.id,
+                Rom.name,
+                Rom.fs_name_no_tags,
+                Rom.fs_name,
+                Rom.url_cover,
+                Rom.path_cover_small,
+                Rom.path_cover_large,
+                RomSiblingGroup.group_id,
+            )
+            .outerjoin(RomSiblingGroup, RomSiblingGroup.rom_id == Rom.id)
+            .where(Rom.platform_id == platform_id)
+        ).all()
+        if not rows:
+            return 0
+
+        def _has_ready_cover(
+            url_cover: str | None,
+            small: str | None,
+            large: str | None,
+        ) -> bool:
+            if small or large:
+                return True
+            if not url_cover:
+                return False
+            parsed = _parse_minerva_cover_url(url_cover)
+            if not parsed:
+                return True
+            sys_name, fname = parsed
+            stem = _libretro_sanitize_stem(fname)
+            key = hashlib.sha1(f"v3:{sys_name}/{stem}".encode("utf-8")).hexdigest()
+            return _find_cached_cover(covers, key) is not None
+
+        best_by_group: dict[int, tuple[str | None, str | None, str | None]] = {}
+        best_by_title: dict[str, tuple[str | None, str | None, str | None]] = {}
+
+        for _rid, rname, rnotags, rfsname, ucov, psmall, plarge, gid in rows:
+            if not _has_ready_cover(ucov, psmall, plarge):
+                continue
+            cand = (ucov, psmall, plarge)
+            if gid is not None:
+                prev = best_by_group.get(gid)
+                if prev is None or (not prev[1] and psmall):
+                    best_by_group[gid] = cand
+            for t in (rname or "", rnotags or "", rfsname or ""):
+                ck = _canonical_group_id(t)
+                if ck:
+                    prev = best_by_title.get(ck)
+                    if prev is None or (not prev[1] and psmall):
+                        best_by_title[ck] = cand
+
+        updates: list[dict[str, Any]] = []
+        for rid, rname, rnotags, rfsname, ucov, psmall, plarge, gid in rows:
+            if _has_ready_cover(ucov, psmall, plarge):
+                continue
+            donor = best_by_group.get(gid) if gid is not None else None
+            if donor is None:
+                for t in (rname or "", rnotags or "", rfsname or ""):
+                    ck = _canonical_group_id(t)
+                    if ck and ck in best_by_title:
+                        donor = best_by_title[ck]
+                        break
+            if donor is None:
+                continue
+            d_ucov, d_small, d_large = donor
+            patch: dict[str, Any] = {"id": rid}
+            if d_small:
+                patch["path_cover_small"] = d_small
+            if d_large:
+                patch["path_cover_large"] = d_large
+            if d_ucov and not d_small:
+                patch["url_cover"] = d_ucov
+            if len(patch) > 1:
+                updates.append(patch)
+
+        if updates:
+            session.execute(update(Rom), updates)
+        return len(updates)
 
 
 def start_cover_prefetch(platform_id: int) -> dict[str, Any]:
@@ -1626,6 +1716,9 @@ MINERVA_IDENTITY_PROVIDER = 99
 def _canonical_group_id(title: str) -> str:
     """Build a language-independent <=100-char group key for RomIdentityKey."""
     cleaned = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", title or "").strip().lower()
+    # Normalize trailing/leading English articles ("Zelda, The" <-> "The Zelda")
+    cleaned = re.sub(r",\s*(?:the|a|an)$", "", cleaned).strip()
+    cleaned = re.sub(r"^(?:the|a|an)\s+", "", cleaned).strip()
     norm = re.sub(r"[^a-z0-9\u4e00-\u9fff\u3040-\u30ff]+", "", cleaned)
     if not norm:
         return ""
@@ -1880,6 +1973,11 @@ async def sync_catalog_to_library(
             )
     except Exception as exc:
         log.warning(f"Minerva: auto zh-TW alias sync skipped for platform {platform.id}: {exc}")
+
+    try:
+        _share_existing_covers_for_platform(platform.id)
+    except Exception as exc:
+        log.warning(f"Minerva: cover share skipped for platform {platform.id}: {exc}")
 
     start_cover_prefetch(platform.id)
 
