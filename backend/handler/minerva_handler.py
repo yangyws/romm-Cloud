@@ -253,6 +253,7 @@ def _get_conn() -> sqlite3.Connection:
             total_length INTEGER NOT NULL DEFAULT 0,
             error TEXT NOT NULL DEFAULT '',
             rom_id INTEGER DEFAULT NULL,
+            firmware_id INTEGER DEFAULT NULL,
             stage TEXT NOT NULL DEFAULT 'downloading',
             full_path TEXT NOT NULL DEFAULT '',
             info_hash TEXT NOT NULL DEFAULT '',
@@ -263,6 +264,7 @@ def _get_conn() -> sqlite3.Connection:
     )
     for alter_sql in (
         "ALTER TABLE download_tasks ADD COLUMN rom_id INTEGER DEFAULT NULL",
+        "ALTER TABLE download_tasks ADD COLUMN firmware_id INTEGER DEFAULT NULL",
         "ALTER TABLE download_tasks ADD COLUMN stage TEXT NOT NULL DEFAULT 'downloading'",
         "ALTER TABLE download_tasks ADD COLUMN full_path TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE download_tasks ADD COLUMN info_hash TEXT NOT NULL DEFAULT ''",
@@ -1355,6 +1357,19 @@ def _safe_platform_dir(platform_folder: str) -> Path:
     return target
 
 
+def _safe_firmware_dir(platform_folder: str, platform_slug: str | None = None) -> Path:
+    from handler.filesystem.firmware_handler import platform_firmware_dir
+
+    cleaned = platform_folder.strip().strip("/\\")
+    if not cleaned or "/" in cleaned or "\\" in cleaned or cleaned in {".", ".."}:
+        raise ValueError("Invalid platform folder name")
+    target = platform_firmware_dir(cleaned, slug=platform_slug)
+    if target is None:
+        raise ValueError("Invalid platform firmware folder path")
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
 async def _start_aria2_for_entry(
     *,
     source_type: str,
@@ -1446,8 +1461,12 @@ async def start_download(
     file_index: int,
     platform_folder: str,
     rom_id: int | None = None,
+    firmware_id: int | None = None,
 ) -> dict[str, Any]:
-    _safe_platform_dir(platform_folder)
+    if firmware_id is not None:
+        _safe_firmware_dir(platform_folder)
+    else:
+        _safe_platform_dir(platform_folder)
 
     with _get_conn() as conn:
         trow = conn.execute(
@@ -1513,8 +1532,8 @@ async def start_download(
             conn.execute(
                 """
                 INSERT OR REPLACE INTO download_tasks
-                    (gid, torrent_id, file_index, file_name, platform_folder, tmp_dir, status, total_length, error, rom_id, stage, full_path, info_hash, magnet, created_at)
-                VALUES (?, ?, ?, ?, ?, '', 'queued', ?, '', ?, 'queued', ?, ?, ?, ?)
+                    (gid, torrent_id, file_index, file_name, platform_folder, tmp_dir, status, total_length, error, rom_id, firmware_id, stage, full_path, info_hash, magnet, created_at)
+                VALUES (?, ?, ?, ?, ?, '', 'queued', ?, '', ?, ?, 'queued', ?, ?, ?, ?)
                 """,
                 (
                     gid,
@@ -1524,6 +1543,7 @@ async def start_download(
                     platform_folder.strip(),
                     int(frow["size"]),
                     rom_id,
+                    firmware_id,
                     full_path,
                     info_hash,
                     magnet,
@@ -1539,6 +1559,7 @@ async def start_download(
             "file_name": frow["file_name"],
             "platform_folder": platform_folder.strip(),
             "rom_id": rom_id,
+            "firmware_id": firmware_id,
             "status": "queued",
         }
 
@@ -1560,8 +1581,8 @@ async def start_download(
         conn.execute(
             """
             INSERT OR REPLACE INTO download_tasks
-                (gid, torrent_id, file_index, file_name, platform_folder, tmp_dir, status, total_length, error, rom_id, stage, full_path, info_hash, magnet, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'downloading', ?, '', ?, ?, ?, ?, ?, ?)
+                (gid, torrent_id, file_index, file_name, platform_folder, tmp_dir, status, total_length, error, rom_id, firmware_id, stage, full_path, info_hash, magnet, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'downloading', ?, '', ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 gid,
@@ -1572,6 +1593,7 @@ async def start_download(
                 str(tmp_dir),
                 total_len,
                 rom_id,
+                firmware_id,
                 stage,
                 full_path,
                 info_hash,
@@ -1586,6 +1608,7 @@ async def start_download(
         "file_name": frow["file_name"],
         "platform_folder": platform_folder.strip(),
         "rom_id": rom_id,
+        "firmware_id": firmware_id,
         "status": "downloading",
     }
 
@@ -1680,6 +1703,8 @@ async def sync_catalog_to_library(
     from handler.database import db_platform_handler
     from handler.database.base_handler import sync_session
     from handler.database.roms_handler import FILTER_VALUES_BUMP_KEY
+    from handler.filesystem import fs_firmware_handler
+    from models.firmware import Firmware
     from models.rom import Rom
 
     platform = db_platform_handler.get_platform(platform_id)
@@ -1705,7 +1730,11 @@ async def sync_catalog_to_library(
     items = search_res["items"]
 
     rel_fs_path = _relative_fs_path(platform.fs_slug)
+    fw_rel_path = fs_firmware_handler.get_firmware_fs_structure(
+        platform.fs_slug, platform.slug
+    )
     added = 0
+    bios_added = 0
     skipped = 0
 
     with sync_session.begin() as session:
@@ -1714,10 +1743,34 @@ async def sync_catalog_to_library(
         ).all()
         existing_names = set(existing_rows)
 
+        existing_fw_rows = session.scalars(
+            select(Firmware.file_name).where(Firmware.platform_id == platform.id)
+        ).all()
+        existing_fw_names = set(existing_fw_rows)
+
         batch: list[Rom] = []
+        fw_batch: list[Firmware] = []
         for item in items:
             fname = item["file_name"]
-            if fname.lower().startswith("[bios]") or fname in existing_names:
+            if fname.lower().startswith("[bios]"):
+                skipped += 1
+                if fname not in existing_fw_names:
+                    existing_fw_names.add(fname)
+                    fw_batch.append(
+                        Firmware(
+                            platform_id=platform.id,
+                            file_name=fname,
+                            file_path=fw_rel_path,
+                            file_size_bytes=int(item["size"]),
+                            crc_hash="",
+                            md5_hash="",
+                            sha1_hash="",
+                            missing_from_fs=True,
+                        )
+                    )
+                    bios_added += 1
+                continue
+            if fname in existing_names:
                 skipped += 1
                 continue
             existing_names.add(fname)
@@ -1750,6 +1803,9 @@ async def sync_catalog_to_library(
 
         if batch:
             session.add_all(batch)
+            session.flush()
+        if fw_batch:
+            session.add_all(fw_batch)
             session.flush()
         session.info[FILTER_VALUES_BUMP_KEY] = True
 
@@ -1831,6 +1887,7 @@ async def sync_catalog_to_library(
         "platform_id": platform.id,
         "platform_name": platform.custom_name or platform.name,
         "added": added,
+        "bios_added": bios_added,
         "skipped": skipped,
         "total_catalog": len(items),
     }
@@ -2022,6 +2079,9 @@ def clear_missing_library_roms(platform_id: int, path: str = "") -> int:
     if remaining:
         return 0
 
+    from models.firmware import Firmware
+    from models.rom import Rom
+
     with sync_session.begin() as session:
         res = session.execute(
             delete(Rom).where(
@@ -2029,8 +2089,14 @@ def clear_missing_library_roms(platform_id: int, path: str = "") -> int:
                 Rom.missing_from_fs.is_(True),
             )
         )
+        fw_res = session.execute(
+            delete(Firmware).where(
+                Firmware.platform_id == platform_id,
+                Firmware.missing_from_fs.is_(True),
+            )
+        )
         session.info[FILTER_VALUES_BUMP_KEY] = True
-        return int(res.rowcount or 0)
+        return int(res.rowcount or 0) + int(fw_res.rowcount or 0)
 
 
 def check_rom_availability(rom_id: int) -> bool:
@@ -2059,21 +2125,13 @@ def check_rom_availability(rom_id: int) -> bool:
     return False
 
 
-async def start_download_for_rom(rom_id: int) -> dict[str, Any]:
-    """Find matching Minerva entry for a missing_from_fs Rom and start Aria2 BT download."""
-    from handler.database import db_platform_handler, db_rom_handler
-
-    rom = db_rom_handler.get_rom(rom_id)
-    if not rom:
-        raise ValueError("ROM not found")
-    platform = db_platform_handler.get_platform(rom.platform_id)
-    if not platform:
-        raise ValueError("Platform not found")
-
+def _find_torrent_file_for_name(
+    platform_id: int, file_name: str
+) -> tuple[str, int] | None:
     with _get_conn() as conn:
         synced_rows = conn.execute(
             "SELECT path FROM synced_platform_paths WHERE platform_id = ?",
-            (rom.platform_id,),
+            (platform_id,),
         ).fetchall()
         scoped_tids = [
             f"online:{hashlib.sha1(r['path'].strip().encode('utf-8')).hexdigest()[:16]}"
@@ -2091,7 +2149,7 @@ async def start_download_for_rom(rom_id: int) -> dict[str, Any]:
                 ORDER BY f.id DESC
                 LIMIT 1
                 """,
-                (*scoped_tids, rom.fs_name),
+                (*scoped_tids, file_name),
             ).fetchone()
         if not row:
             row = conn.execute(
@@ -2102,19 +2160,70 @@ async def start_download_for_rom(rom_id: int) -> dict[str, Any]:
                 ORDER BY f.id DESC
                 LIMIT 1
                 """,
-                (rom.fs_name,),
+                (file_name,),
             ).fetchone()
-
     if not row:
+        return None
+    return str(row["torrent_id"]), int(row["file_index"])
+
+
+async def start_download_for_rom(rom_id: int) -> dict[str, Any]:
+    """Find matching Minerva entry for a missing_from_fs Rom and start Aria2 BT download."""
+    from handler.database import db_platform_handler, db_rom_handler
+
+    rom = db_rom_handler.get_rom(rom_id)
+    if not rom:
+        raise ValueError("ROM not found")
+    platform = db_platform_handler.get_platform(rom.platform_id)
+    if not platform:
+        raise ValueError("Platform not found")
+
+    matched = _find_torrent_file_for_name(rom.platform_id, rom.fs_name)
+    if not matched:
         raise ValueError(
             f"找不到「{rom.fs_name}」的 Minerva 索引，請先到「管理遊戲庫 → Minerva 雲端清單」同步此平台清單"
         )
 
+    torrent_id, file_index = matched
     return await start_download(
-        torrent_id=row["torrent_id"],
-        file_index=int(row["file_index"]),
+        torrent_id=torrent_id,
+        file_index=file_index,
         platform_folder=platform.fs_slug,
         rom_id=rom.id,
+    )
+
+
+async def start_download_for_firmware(firmware_id: int) -> dict[str, Any]:
+    """Find matching Minerva entry for a missing_from_fs Firmware and start Aria2 BT download."""
+    from sqlalchemy import select
+
+    from handler.database import db_platform_handler
+    from handler.database.base_handler import sync_session
+    from models.firmware import Firmware
+
+    with sync_session.begin() as session:
+        firmware = session.scalar(select(Firmware).where(Firmware.id == firmware_id))
+        if not firmware:
+            raise ValueError("Firmware not found")
+        platform_id = firmware.platform_id
+        fw_file_name = firmware.file_name
+
+    platform = db_platform_handler.get_platform(platform_id)
+    if not platform:
+        raise ValueError("Platform not found")
+
+    matched = _find_torrent_file_for_name(platform_id, fw_file_name)
+    if not matched:
+        raise ValueError(
+            f"找不到「{fw_file_name}」的雲端索引，請先同步此平台的雲端清單"
+        )
+
+    torrent_id, file_index = matched
+    return await start_download(
+        torrent_id=torrent_id,
+        file_index=file_index,
+        platform_folder=platform.fs_slug,
+        firmware_id=firmware_id,
     )
 
 
@@ -2346,17 +2455,63 @@ def _mark_or_scan_imported_rom(
         log.warning(f"Minerva: could not sync imported rom {dest_path.name}: {exc}")
 
 
+async def _mark_or_scan_imported_firmware(
+    firmware_id: int,
+    platform_folder: str,
+    dest_path: Path,
+) -> None:
+    try:
+        from sqlalchemy import select
+
+        from handler.database.base_handler import sync_session
+        from handler.filesystem import fs_firmware_handler
+        from models.firmware import Firmware
+
+        file_size = dest_path.stat().st_size
+        fw_rel_path = fs_firmware_handler.get_firmware_fs_structure(platform_folder)
+        hashes = await fs_firmware_handler.calculate_file_hashes(
+            firmware_path=fw_rel_path,
+            file_name=dest_path.name,
+        )
+        with sync_session.begin() as session:
+            fw = session.scalar(select(Firmware).where(Firmware.id == firmware_id))
+            if fw is None:
+                return
+            fw.file_name = dest_path.name
+            fw.file_path = fw_rel_path
+            fw.file_size_bytes = file_size
+            fw.crc_hash = hashes.get("crc_hash", "")
+            fw.md5_hash = hashes.get("md5_hash", "")
+            fw.sha1_hash = hashes.get("sha1_hash", "")
+            fw.missing_from_fs = False
+            fw.is_verified = Firmware.verify_file_hashes(
+                platform_slug=fw.platform.slug if fw.platform else platform_folder,
+                file_name=dest_path.name,
+                file_size_bytes=file_size,
+                md5_hash=fw.md5_hash,
+                sha1_hash=fw.sha1_hash,
+                crc_hash=fw.crc_hash,
+            )
+    except Exception as exc:
+        log.warning(f"Minerva: could not sync imported firmware {dest_path.name}: {exc}")
+
+
 async def _finalize_completed_task(row: sqlite3.Row) -> tuple[str, str]:
     tmp_dir = Path(row["tmp_dir"])
     file_name = row["file_name"]
     platform_folder = row["platform_folder"]
     gid = row["gid"]
+    firmware_id = row["firmware_id"] if "firmware_id" in row.keys() else None
 
     try:
         src = _find_downloaded_file(tmp_dir, file_name)
         if not src or src.stat().st_size <= 0:
             return "error", "Downloaded file missing or empty (0 bytes)"
-        dest_dir = _safe_platform_dir(platform_folder)
+        dest_dir = (
+            _safe_firmware_dir(platform_folder)
+            if firmware_id
+            else _safe_platform_dir(platform_folder)
+        )
         dest_path = dest_dir / src.name
         shutil.move(str(src), str(dest_path))
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -2365,12 +2520,19 @@ async def _finalize_completed_task(row: sqlite3.Row) -> tuple[str, str]:
         except Aria2Error:
             pass
 
-        rom_id = row["rom_id"] if "rom_id" in row.keys() else None
-        _mark_or_scan_imported_rom(
-            int(rom_id) if rom_id else None,
-            platform_folder,
-            dest_path,
-        )
+        if firmware_id:
+            await _mark_or_scan_imported_firmware(
+                int(firmware_id),
+                platform_folder,
+                dest_path,
+            )
+        else:
+            rom_id = row["rom_id"] if "rom_id" in row.keys() else None
+            _mark_or_scan_imported_rom(
+                int(rom_id) if rom_id else None,
+                platform_folder,
+                dest_path,
+            )
 
         log.info(f"Minerva: imported {dest_path}")
         return "completed", ""

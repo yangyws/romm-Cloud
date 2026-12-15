@@ -22,7 +22,9 @@ import DeleteFirmwareDialog from "@/components/Gallery/DeleteFirmwareDialog.vue"
 import HashChip from "@/components/shared/HashChip.vue";
 import { useCan } from "@/composables/useCan";
 import { useIdSelection } from "@/composables/useIdSelection";
+import { useMinervaCloud } from "@/composables/useMinervaCloud";
 import { useSnackbar } from "@/composables/useSnackbar";
+import api from "@/services/api";
 import {
   RButton,
   RChip,
@@ -125,6 +127,7 @@ async function uploadFirmware() {
 }
 
 function downloadOne(f: FirmwareSchema) {
+  if (f.missing_from_fs) return;
   const a = document.createElement("a");
   a.href = `/api/firmware/${f.id}/content/${f.file_name}`;
   a.download = f.file_name;
@@ -132,6 +135,21 @@ function downloadOne(f: FirmwareSchema) {
 }
 function downloadSelected() {
   for (const f of selectedFirmware.value) downloadOne(f);
+}
+
+const { cloudEnabled } = useMinervaCloud();
+const cloudDownloadingId = ref<number | null>(null);
+async function downloadCloudFirmware(f: FirmwareSchema) {
+  if (cloudDownloadingId.value === f.id) return;
+  cloudDownloadingId.value = f.id;
+  try {
+    await api.post(`/minerva/download-firmware/${f.id}`);
+    showSuccess(`已將「${f.file_name}」加入雲端下載任務`);
+  } catch (err) {
+    showError("加入雲端下載任務失敗");
+  } finally {
+    cloudDownloadingId.value = null;
+  }
 }
 
 const deleteOpen = ref(false);
@@ -398,6 +416,15 @@ async function performDelete(
                 {{ t("platform.firmware-verified", "Verified") }}
               </RChip>
               <RChip
+                v-if="f.missing_from_fs && cloudEnabled"
+                size="x-small"
+                color="info"
+                variant="translucent"
+                prepend-icon="mdi-cloud-outline"
+              >
+                雲端 (Cloud)
+              </RChip>
+              <RChip
                 v-if="isKeyFile(f)"
                 size="x-small"
                 variant="translucent"
@@ -410,9 +437,22 @@ async function performDelete(
           </div>
           <div class="r-fw__row-actions">
             <RButton
+              v-if="f.missing_from_fs && cloudEnabled && canWrite"
+              variant="text"
+              size="small"
+              icon="mdi-cloud-download-outline"
+              color="info"
+              :loading="cloudDownloadingId === f.id"
+              aria-label="雲端下載 (Aria2)"
+              title="雲端下載 (Aria2)"
+              @click="downloadCloudFirmware(f)"
+            />
+            <RButton
+              v-else
               variant="text"
               size="small"
               icon="mdi-download"
+              :disabled="f.missing_from_fs"
               :aria-label="t('common.download')"
               :title="t('common.download')"
               @click="downloadOne(f)"

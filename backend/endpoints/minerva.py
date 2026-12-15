@@ -392,3 +392,19 @@ async def download_rom_by_id(request: Request, rom_id: int):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+
+
+@protected_route(router.post, "/download-firmware/{firmware_id}", [Scope.ROMS_WRITE])
+async def download_firmware_by_id(request: Request, firmware_id: int):
+    try:
+        return await minerva_handler.start_download_for_firmware(firmware_id)
+    except Aria2Error as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
