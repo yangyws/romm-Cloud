@@ -1752,7 +1752,7 @@ async def sync_catalog_to_library(
         fw_batch: list[Firmware] = []
         for item in items:
             fname = item["file_name"]
-            if fname.lower().startswith("[bios]"):
+            if _is_cloud_bios_item(item, platform.slug, platform.fs_slug):
                 skipped += 1
                 if fname not in existing_fw_names:
                     existing_fw_names.add(fname)
@@ -2165,6 +2165,85 @@ def _find_torrent_file_for_name(
     if not row:
         return None
     return str(row["torrent_id"]), int(row["file_index"])
+
+
+_KNOWN_BIOS_INDEX_CACHE: tuple[dict[str, set[str]], dict[str, set[str]]] | None = None
+
+
+def _get_known_bios_index() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """Return ({slug: {fname_lower}}, {slug: {stem_lower}}) from RomM's known_bios_files.json."""
+    global _KNOWN_BIOS_INDEX_CACHE
+    if _KNOWN_BIOS_INDEX_CACHE is not None:
+        return _KNOWN_BIOS_INDEX_CACHE
+    by_name: dict[str, set[str]] = {}
+    by_stem: dict[str, set[str]] = {}
+    try:
+        from handler.fixture_store import KNOWN_BIOS_FILE
+
+        data = json.loads(KNOWN_BIOS_FILE.read_text(encoding="utf-8"))
+        for key in data:
+            if ":" not in key:
+                continue
+            plat, fname = key.split(":", 1)
+            p_low = plat.strip().lower()
+            f_low = fname.strip().lower()
+            by_name.setdefault(p_low, set()).add(f_low)
+            by_stem.setdefault(p_low, set()).add(Path(f_low).stem)
+    except Exception as exc:
+        log.warning(f"Minerva: failed to load known_bios_files.json: {exc}")
+    _KNOWN_BIOS_INDEX_CACHE = (by_name, by_stem)
+    return _KNOWN_BIOS_INDEX_CACHE
+
+
+def _is_cloud_bios_item(
+    item: dict[str, Any],
+    platform_slug: str = "",
+    platform_fs_slug: str = "",
+) -> bool:
+    """Detect BIOS/firmware files across No-Intro/Redump/TOSEC/subfolder/RomM-known-BIOS conventions."""
+    fname = str(item.get("file_name") or "").strip()
+    if not fname:
+        return False
+    fname_lower = fname.lower()
+
+    # 1. Explicit BIOS / Firmware tags anywhere in filename
+    if any(tag in fname_lower for tag in ("[bios]", "[firmware]", "(bios)", "(firmware)")):
+        return True
+
+    # 2. Subfolder path hints (e.g. "BIOS/scph1001.bin", "Firmware/...")
+    fpath = str(item.get("file_path") or "").replace("\\", "/").lower()
+    if fpath:
+        parts = [p.strip() for p in fpath.split("/") if p.strip()]
+        if any(
+            p in {"bios", "[bios]", "!bios", "_bios", "firmware", "firmwares", "[firmware]"}
+            for p in parts[:-1]
+        ):
+            return True
+
+    # 3. Standalone "bios" word in filename stem (e.g. gba_bios.bin, 7800 BIOS (U).rom, awbios.zip)
+    stem_lower = Path(fname_lower).stem
+    if re.search(r"(^|[\s._-])bios([\s._-]|$)", stem_lower):
+        return True
+
+    # 4. RomM built-in known_bios_files.json (exact filename or archive stem for this platform)
+    by_name, by_stem = _get_known_bios_index()
+    candidate_slugs = {
+        s.strip().lower()
+        for s in (platform_slug, platform_fs_slug)
+        if s and s.strip()
+    }
+    try:
+        from models.firmware import ARCADE_BIOS_PLATFORMS
+
+        if candidate_slugs & {p.lower() for p in ARCADE_BIOS_PLATFORMS}:
+            candidate_slugs.add("arcade")
+    except Exception:
+        pass
+    for slug in candidate_slugs:
+        if fname_lower in by_name.get(slug, ()) or stem_lower in by_stem.get(slug, ()):
+            return True
+
+    return False
 
 
 async def start_download_for_rom(rom_id: int) -> dict[str, Any]:
