@@ -6,7 +6,7 @@
   <p><b>語言 / Language：</b> <a href="README.md">English</a> | <a href="README.zh-TW.md">繁體中文</a></p>
 
   <h3 style="font-size: 25px;">
-    美觀、強大的自架復古遊戲 ROM 管理器與遊玩平台（<code>romm-CloudBtDw</code> 雲端 BT 擴充版）
+    美觀、強大的自架復古遊戲 ROM 管理器與遊玩平台（<code>romm-Cloud</code> 雲端擴充版）
   </h3>
 </div>
 
@@ -22,9 +22,9 @@
 
 ---
 
-# 🚀 `romm-CloudBtDw` 專屬擴充：雲端清單與 BT 按需下載模組
+# 🚀 `romm-Cloud` 專屬擴充：雲端清單與按需下載模組
 
-本分支（`yangyws/romm-CloudBtDw`）基於官方 [RomM (`rommapp/romm`)](https://github.com/rommapp/romm) 打造，完整保留原版所有功能，並額外提供**可插拔的雲端清單獨立模組 + Aria2 單檔按需 BT 下載**、**台灣繁體中文名稱對照**與 **外部掌機 App（如 [R-Shop-zh](https://github.com/yangyws/R-Shop)）遠端控制 API**：
+本分支（`yangyws/romm-Cloud`）基於官方 [RomM (`rommapp/romm`)](https://github.com/rommapp/romm) 打造，完整保留原版所有功能，並額外提供**可插拔的雲端清單獨立模組 + Aria2 單檔按需 BT 下載**、**台灣繁體中文名稱對照**與 **外部掌機 App（如 [R-Shop-zh](https://github.com/yangyws/R-Shop)）遠端控制 API**：
 
 - **Minerva 雲端清單整合 BT P2P 下載**：在各平台獨立「Minerva 雲端清單」頁籤匯入雲端目錄，並以 Aria2 進行單檔按需 BT P2P 下載（`seed-time=0` 下載完成即停種），支援任務總管暫停／繼續／取消與一鍵清除已完成紀錄。
 - **預設停用，未啟用與原版一樣**：未設定雲端來源網址前，所有雲端清單與 BT 相關介面皆自動隱藏，使用體驗與原版 RomM 完全一致。
@@ -48,7 +48,7 @@
 ```yaml
 services:
   romm:
-    image: ghcr.io/yangyws/romm-cloudbtdw:latest
+    image: ghcr.io/yangyws/romm-cloud:latest
     container_name: romm
     restart: unless-stopped
     environment:

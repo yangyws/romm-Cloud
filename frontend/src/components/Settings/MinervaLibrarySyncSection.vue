@@ -265,7 +265,7 @@ onMounted(() => {
 <template>
   <section class="r-minerva-sync">
     <header class="r-minerva-sync__head">
-      <h2>雲端遊戲清單獨立模組（romm-CloudBtDw）</h2>
+      <h2>雲端遊戲清單獨立模組（romm-Cloud）</h2>
       <p>
         本模組預設停用且不內建任何第三方網址；請自行提供雲端清單來源網址以啟用目錄抓取與 BT 單檔下載。
         匯入後會與本地 NAS ROM 混合顯示，點進遊戲詳情頁即可一鍵下載。
