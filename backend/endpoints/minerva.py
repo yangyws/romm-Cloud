@@ -317,6 +317,31 @@ async def get_synced_library_paths(request: Request, platform_id: int):
     return {"paths": minerva_handler.get_synced_paths(platform_id)}
 
 
+@protected_route(router.get, "/library/bindings", [Scope.PLATFORMS_READ])
+async def get_cloud_bindings(request: Request):
+    return {"bindings": minerva_handler.list_platform_bindings()}
+
+
+@protected_route(router.post, "/library/bind", [Scope.PLATFORMS_WRITE])
+async def bind_cloud_library(request: Request, payload: LibrarySyncPayload):
+    try:
+        paths = minerva_handler.bind_platform_cloud_path(
+            payload.platform_id, payload.path
+        )
+        return {"platform_id": payload.platform_id, "paths": paths}
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@protected_route(router.delete, "/library/bind/{platform_id}", [Scope.PLATFORMS_WRITE])
+async def unbind_cloud_library(request: Request, platform_id: int):
+    minerva_handler.unbind_platform_cloud_path(platform_id)
+    return {"platform_id": platform_id, "paths": []}
+
+
 @protected_route(router.delete, "/library/{platform_id}/missing", [Scope.PLATFORMS_WRITE])
 async def clear_missing_library(
     request: Request,

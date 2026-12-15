@@ -2313,6 +2313,43 @@ def get_synced_paths(platform_id: int) -> list[str]:
     return [r["path"] for r in rows]
 
 
+def list_platform_bindings() -> dict[int, list[str]]:
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT platform_id, path FROM synced_platform_paths ORDER BY platform_id, path"
+        ).fetchall()
+    out: dict[int, list[str]] = {}
+    for r in rows:
+        out.setdefault(int(r["platform_id"]), []).append(str(r["path"]))
+    return out
+
+
+def bind_platform_cloud_path(platform_id: int, path: str) -> list[str]:
+    cleaned = (path or "").strip()
+    if not cleaned:
+        raise ValueError("Cloud catalog path is required")
+    with _get_conn() as conn:
+        conn.execute(
+            "DELETE FROM synced_platform_paths WHERE platform_id = ?",
+            (int(platform_id),),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO synced_platform_paths (platform_id, path) VALUES (?, ?)",
+            (int(platform_id), cleaned),
+        )
+        conn.commit()
+    return [cleaned]
+
+
+def unbind_platform_cloud_path(platform_id: int) -> None:
+    with _get_conn() as conn:
+        conn.execute(
+            "DELETE FROM synced_platform_paths WHERE platform_id = ?",
+            (int(platform_id),),
+        )
+        conn.commit()
+
+
 def batch_rename_roms_zh(
     names: dict[str, str],
     platform_id: int | None = None,

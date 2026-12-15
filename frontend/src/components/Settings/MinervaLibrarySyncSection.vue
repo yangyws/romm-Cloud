@@ -46,6 +46,12 @@ const rommPlatforms = ref<Platform[]>([]);
 const selectedPlatformId = ref<number | null>(null);
 const catalog = ref<MinervaCatalogItem[]>([]);
 const catalogFilter = ref("");
+const bindings = ref<Record<number, string[]>>({});
+const bindingBusy = ref(false);
+
+const currentBoundPaths = computed(
+  () => (selectedPlatformId.value ? bindings.value[selectedPlatformId.value] ?? [] : []),
+);
 const selectedCatalogPath = ref("");
 const selectedRegion = ref("USA");
 
@@ -189,6 +195,17 @@ async function saveCloudConfig(clearUrl = false) {
   }
 }
 
+async function refreshBindings() {
+  try {
+    const { data } = await api.get<{ bindings: Record<number, string[]> }>(
+      "/minerva/library/bindings",
+    );
+    bindings.value = data.bindings ?? {};
+  } catch {
+    bindings.value = {};
+  }
+}
+
 async function bootstrap() {
   loading.value = true;
   try {
@@ -201,8 +218,10 @@ async function bootstrap() {
     if (cloudEnabled.value) {
       const catResp = await api.get<{ platforms: MinervaCatalogItem[] }>("/minerva/catalog");
       catalog.value = catResp.data.platforms;
+      await refreshBindings();
     } else {
       catalog.value = [];
+      bindings.value = {};
     }
 
     if (rommPlatforms.value.length > 0) {
@@ -213,6 +232,38 @@ async function bootstrap() {
     snackbar.error("載入平台或雲端目錄失敗");
   } finally {
     loading.value = false;
+  }
+}
+
+async function handleBindPlatform() {
+  if (!selectedPlatformId.value || !selectedCatalogPath.value) return;
+  bindingBusy.value = true;
+  try {
+    await api.post("/minerva/library/bind", {
+      platform_id: selectedPlatformId.value,
+      path: selectedCatalogPath.value,
+    });
+    await refreshBindings();
+    snackbar.success("已啟用此平台的雲端清單（執行 RomM「掃描」時將自動匯入 ROM 與封面）");
+  } catch (err: unknown) {
+    const e = err as { response?: { data?: { detail?: string } } };
+    snackbar.error(e?.response?.data?.detail || "啟用雲端清單失敗");
+  } finally {
+    bindingBusy.value = false;
+  }
+}
+
+async function handleUnbindPlatform() {
+  if (!selectedPlatformId.value) return;
+  bindingBusy.value = true;
+  try {
+    await api.delete(`/minerva/library/bind/${selectedPlatformId.value}`);
+    await refreshBindings();
+    snackbar.success("已取消啟用此平台的雲端清單");
+  } catch {
+    snackbar.error("取消啟用失敗");
+  } finally {
+    bindingBusy.value = false;
   }
 }
 
@@ -404,11 +455,28 @@ onMounted(() => {
       <div class="r-minerva-sync__actions">
         <RButton
           variant="primary"
+          :disabled="bindingBusy || syncing || loading || !selectedPlatformId || !selectedCatalogPath"
+          @click="handleBindPlatform"
+        >
+          <RIcon name="mdi-check-circle-outline" />
+          {{ bindingBusy ? "儲存中..." : "啟用此平台雲端清單（由掃描匯入）" }}
+        </RButton>
+        <RButton
+          v-if="currentBoundPaths.length > 0"
+          variant="outlined"
+          :disabled="bindingBusy || syncing"
+          @click="handleUnbindPlatform"
+        >
+          <RIcon name="mdi-close-circle-outline" />
+          取消啟用
+        </RButton>
+        <RButton
+          variant="text"
           :disabled="syncing || loading || !selectedPlatformId || !selectedCatalogPath"
           @click="handleSyncToLibrary"
         >
           <RIcon name="mdi-cloud-sync-outline" />
-          {{ syncing ? "正在匯入清單與封面..." : "匯入 / 更新遊戲清單到遊戲庫" }}
+          {{ syncing ? "正在匯入清單與封面..." : "立即匯入此平台" }}
         </RButton>
         <RButton
           variant="text"
@@ -418,6 +486,10 @@ onMounted(() => {
           <RIcon name="mdi-delete-sweep-outline" />
           {{ clearing ? "清除中..." : "清除此平台未下載的雲端清單" }}
         </RButton>
+      </div>
+
+      <div v-if="currentBoundPaths.length > 0" class="r-minerva-sync__result">
+        目前此平台已啟用雲端清單：<code>{{ currentBoundPaths.join(", ") }}</code>（執行 RomM「掃描」時會自動一併掃入 ROM、BIOS 與封面）
       </div>
 
       <div v-if="lastResult" class="r-minerva-sync__result">
