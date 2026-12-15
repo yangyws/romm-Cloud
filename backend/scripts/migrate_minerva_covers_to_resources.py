@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Migrate `minerva_covers/` into RomM native `resources/` and remove old cover cache files.
+"""Fast batched migration of `minerva_covers/` into RomM native `resources/` + cleanup.
 
 Run inside the RomM container on your NAS:
-  docker exec -i <romm_container_name> python3 - < migrate_minerva_covers_to_resources.py
+  sudo docker exec -i romm python3 -u - < /volume1/docker/RomManager/migrate_minerva_covers_to_resources.py
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from io import BytesIO
-import os
 from pathlib import Path
 import sys
 
@@ -25,85 +24,164 @@ for candidate in (
         break
 
 
+def _is_valid_image(content: bytes) -> bool:
+    if not content:
+        return False
+    try:
+        from PIL import Image
+
+        with Image.open(BytesIO(content)) as img:
+            img.verify()
+        return True
+    except Exception:
+        return False
+
+
 async def main() -> None:
-    from sqlalchemy import or_, select
+    from sqlalchemy import or_, select, update
     from sqlalchemy.orm import joinedload
 
     from handler import minerva_handler
     from handler.database.base_handler import sync_session
     from handler.filesystem import fs_resource_handler
     from models.platform import Platform
-    from models.rom import Rom
+    from models.rom import Rom, RomSiblingGroup
 
     covers_dir = minerva_handler._covers_dir()
-    print(f"[1/5] Covers cache dir: {covers_dir}", flush=True)
+    print(f"[1/5] Indexing cache dir: {covers_dir}", flush=True)
+
+    # Pre-index all valid image files in minerva/covers once in memory
+    cover_index: dict[str, Path] = {}
+    if covers_dir.is_dir():
+        for p in covers_dir.iterdir():
+            if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+                cover_index[p.stem] = p
+    print(f"      Found {len(cover_index)} cached image files.", flush=True)
 
     with sync_session.begin() as session:
         platforms = session.execute(
             select(Platform.id, Platform.name).order_by(Platform.id)
         ).all()
-    print(f"[2/5] Found {len(platforms)} platforms. Migrating covers to native resources/...", flush=True)
+    print(f"[2/5] Processing {len(platforms)} platforms (batched)...", flush=True)
 
     migrated = 0
     shared = 0
-    failed = 0
+    skipped_bad = 0
 
     for p_idx, (pid, pname) in enumerate(platforms, start=1):
         with sync_session.begin() as session:
             rows = session.execute(
-                select(Rom.id, Rom.url_cover).where(
+                select(
+                    Rom.id,
+                    Rom.url_cover,
+                    Rom.name,
+                    Rom.fs_name_no_tags,
+                    Rom.fs_name,
+                    RomSiblingGroup.group_id,
+                )
+                .outerjoin(RomSiblingGroup, RomSiblingGroup.rom_id == Rom.id)
+                .where(
                     Rom.platform_id == pid,
                     Rom.url_cover.like("/api/minerva/cover%"),
                     or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""),
                 )
             ).all()
 
-        print(f"  -> [{p_idx}/{len(platforms)}] {pname} (id={pid}): checking {len(rows)} cloud ROMs...", flush=True)
-        p_migrated = 0
+        if not rows:
+            continue
 
-        for r_idx, (rid, ucov) in enumerate(rows, start=1):
+        # Deduplicate by sibling group / canonical title / cache key so PIL runs only once per game
+        seen_keys: set[str] = set()
+        todo: list[tuple[int, Path]] = []
+        for rid, ucov, rname, rnotags, rfsname, gid in rows:
             parsed = minerva_handler._parse_minerva_cover_url(ucov or "")
             if not parsed:
                 continue
             sys_name, fname = parsed
             stem = minerva_handler._libretro_sanitize_stem(fname)
-            key = hashlib.sha1(f"v3:{sys_name}/{stem}".encode("utf-8")).hexdigest()
-            cached = minerva_handler._find_cached_cover(covers_dir, key)
-            if cached is None or not cached.is_file():
+            cache_key = hashlib.sha1(f"v3:{sys_name}/{stem}".encode("utf-8")).hexdigest()
+            cached = cover_index.get(cache_key)
+            if cached is None:
                 continue
-            try:
-                content = cached.read_bytes()
-                ext = (
-                    cached.suffix.lstrip(".")
-                    or minerva_handler._detect_image_ext(content).lstrip(".")
-                    or "png"
+            dedup = (
+                f"g:{gid}"
+                if gid is not None
+                else (
+                    minerva_handler._canonical_group_id(rname or rnotags or rfsname or "")
+                    or cache_key
                 )
-                with sync_session.begin() as session:
-                    rom = session.scalar(
-                        select(Rom).options(joinedload(Rom.platform)).where(Rom.id == rid)
-                    )
-                    if rom is None:
-                        continue
-                    path_cover_l, path_cover_s = await fs_resource_handler.store_artwork(
-                        rom, BytesIO(content), ext
-                    )
-                    if path_cover_s or path_cover_l:
-                        if path_cover_s:
-                            rom.path_cover_s = path_cover_s
-                        if path_cover_l:
-                            rom.path_cover_l = path_cover_l
-                        rom.has_cover = True
-                        if rom.url_cover and rom.url_cover.startswith("/api/minerva/cover"):
-                            rom.url_cover = ""
-                        migrated += 1
-                        p_migrated += 1
-                        if p_migrated % 100 == 0:
-                            print(f"     ... {pname}: migrated {p_migrated}/{len(rows)}", flush=True)
-            except Exception as exc:
-                failed += 1
-                print(f"  ! Failed rom {rid}: {exc}", flush=True)
+            )
+            if dedup in seen_keys:
+                continue
+            seen_keys.add(dedup)
+            todo.append((int(rid), cached))
 
-        # Regroup siblings and share existing covers across local & cloud ROMs
+        print(
+            f"  -> [{p_idx}/{len(platforms)}] {pname} (id={pid}): {len(rows)} pending, {len(todo)} unique covers to write",
+            flush=True,
+        )
+
+        p_migrated = 0
+        chunk_size = 200
+        sem = asyncio.Semaphore(8)
+
+        for i in range(0, len(todo), chunk_size):
+            batch = todo[i : i + chunk_size]
+            batch_ids = [rid for rid, _ in batch]
+            with sync_session.begin() as session:
+                roms_by_id = {
+                    r.id: r
+                    for r in session.scalars(
+                        select(Rom)
+                        .options(joinedload(Rom.platform))
+                        .where(Rom.id.in_(batch_ids))
+                    ).all()
+                }
+                # Detach needed attributes before async file/PIL work
+                rom_objs = {rid: roms_by_id[rid] for rid in batch_ids if rid in roms_by_id}
+
+            updates: list[dict[str, object]] = []
+
+            async def _process_one(rid: int, cached_path: Path) -> None:
+                nonlocal skipped_bad
+                rom = rom_objs.get(rid)
+                if rom is None:
+                    return
+                async with sem:
+                    try:
+                        content = cached_path.read_bytes()
+                        if not _is_valid_image(content):
+                            skipped_bad += 1
+                            return
+                        ext = (
+                            cached_path.suffix.lstrip(".")
+                            or minerva_handler._detect_image_ext(content).lstrip(".")
+                            or "png"
+                        )
+                        path_cover_l, path_cover_s = await fs_resource_handler.store_artwork(
+                            rom, BytesIO(content), ext
+                        )
+                        if path_cover_s or path_cover_l:
+                            patch: dict[str, object] = {"id": rid, "has_cover": True}
+                            if path_cover_s:
+                                patch["path_cover_s"] = path_cover_s
+                            if path_cover_l:
+                                patch["path_cover_l"] = path_cover_l
+                            if rom.url_cover and rom.url_cover.startswith("/api/minerva/cover"):
+                                patch["url_cover"] = ""
+                            updates.append(patch)
+                    except Exception:
+                        skipped_bad += 1
+
+            await asyncio.gather(*(_process_one(rid, cp) for rid, cp in batch))
+
+            if updates:
+                with sync_session.begin() as session:
+                    session.execute(update(Rom), updates)
+                p_migrated += len(updates)
+                migrated += len(updates)
+                print(f"     ... {pname}: {p_migrated}/{len(todo)}", flush=True)
+
         p_shared = 0
         try:
             with sync_session.begin() as session:
@@ -116,35 +194,28 @@ async def main() -> None:
             print(f"  ! Regroup/share warning on platform {pid}: {exc}", flush=True)
         print(f"     ✓ {pname}: migrated={p_migrated}, shared={p_shared}", flush=True)
 
-    print(f"[3/5] Migrated {migrated} covers, shared {shared} sibling covers (failed: {failed}).", flush=True)
+    print(
+        f"[3/5] Migrated {migrated} covers, shared {shared} sibling covers (skipped corrupt: {skipped_bad}).",
+        flush=True,
+    )
 
-    # Clean up old image files in minerva_covers/
     removed_files = 0
     freed_bytes = 0
-    if covers_dir.is_dir():
-        for p in covers_dir.iterdir():
-            if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
-                try:
-                    freed_bytes += p.stat().st_size
-                    p.unlink()
-                    removed_files += 1
-                except OSError:
-                    pass
+    for p in cover_index.values():
+        try:
+            freed_bytes += p.stat().st_size
+            p.unlink()
+            removed_files += 1
+        except OSError:
+            pass
+    print(
+        f"[4/5] Removed {removed_files} old minerva_covers files ({freed_bytes / (1024 * 1024):.2f} MB freed).",
+        flush=True,
+    )
 
-    freed_mb = freed_bytes / (1024 * 1024)
-    print(f"[4/5] Removed {removed_files} old minerva_covers files ({freed_mb:.2f} MB freed).")
-
-    # Clean up unreferenced duplicate cover files under resources/roms/<pid>/<rid>/cover/
     with sync_session.begin() as session:
-        ref_rows = session.execute(
-            select(Rom.path_cover_s, Rom.path_cover_l)
-        ).all()
-    referenced = {
-        p.strip("/")
-        for row in ref_rows
-        for p in row
-        if p and str(p).strip()
-    }
+        ref_rows = session.execute(select(Rom.path_cover_s, Rom.path_cover_l)).all()
+    referenced = {p.strip("/") for row in ref_rows for p in row if p and str(p).strip()}
     res_root = Path(fs_resource_handler.base_path) / "roms"
     dup_removed = 0
     dup_bytes = 0
@@ -168,9 +239,11 @@ async def main() -> None:
                     cover_dir.rmdir()
             except OSError:
                 pass
-    dup_mb = dup_bytes / (1024 * 1024)
-    print(f"[5/5] Removed {dup_removed} unreferenced duplicate resource cover files ({dup_mb:.2f} MB freed).")
-    print("Done!")
+    print(
+        f"[5/5] Removed {dup_removed} unreferenced duplicate resource cover files ({dup_bytes / (1024 * 1024):.2f} MB freed).",
+        flush=True,
+    )
+    print("Done!", flush=True)
 
 
 if __name__ == "__main__":
