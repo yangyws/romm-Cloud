@@ -67,132 +67,137 @@ async def main() -> None:
     migrated = 0
     shared = 0
     skipped_bad = 0
+    plat_sem = asyncio.Semaphore(4)
 
-    for p_idx, (pid, pname) in enumerate(platforms, start=1):
-        with sync_session.begin() as session:
-            rows = session.execute(
-                select(
-                    Rom.id,
-                    Rom.url_cover,
-                    Rom.name,
-                    Rom.fs_name_no_tags,
-                    Rom.fs_name,
-                    RomSiblingGroup.group_id,
-                )
-                .outerjoin(RomSiblingGroup, RomSiblingGroup.rom_id == Rom.id)
-                .where(
-                    Rom.platform_id == pid,
-                    Rom.url_cover.like("/api/minerva/cover%"),
-                    or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""),
-                )
-            ).all()
+    async def _process_platform(p_idx: int, pid: int, pname: str) -> None:
+        nonlocal migrated, shared, skipped_bad
+        async with plat_sem:
+            with sync_session.begin() as session:
+                rows = session.execute(
+                    select(
+                        Rom.id,
+                        Rom.url_cover,
+                        Rom.name,
+                        Rom.fs_name_no_tags,
+                        Rom.fs_name,
+                        RomSiblingGroup.group_id,
+                    )
+                    .outerjoin(RomSiblingGroup, RomSiblingGroup.rom_id == Rom.id)
+                    .where(
+                        Rom.platform_id == pid,
+                        Rom.url_cover.like("/api/minerva/cover%"),
+                        or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""),
+                    )
+                ).all()
 
-        if not rows:
-            continue
+            if not rows:
+                return
 
-        # Deduplicate by sibling group / canonical title / cache key so PIL runs only once per game
-        seen_keys: set[str] = set()
-        todo: list[tuple[int, Path]] = []
-        for rid, ucov, rname, rnotags, rfsname, gid in rows:
-            parsed = minerva_handler._parse_minerva_cover_url(ucov or "")
-            if not parsed:
-                continue
-            sys_name, fname = parsed
-            stem = minerva_handler._libretro_sanitize_stem(fname)
-            cache_key = hashlib.sha1(f"v3:{sys_name}/{stem}".encode("utf-8")).hexdigest()
-            cached = cover_index.get(cache_key)
-            if cached is None:
-                continue
-            dedup = (
-                f"g:{gid}"
-                if gid is not None
-                else (
-                    minerva_handler._canonical_group_id(rname or rnotags or rfsname or "")
-                    or cache_key
+            seen_keys: set[str] = set()
+            todo: list[tuple[int, Path]] = []
+            for rid, ucov, rname, rnotags, rfsname, gid in rows:
+                parsed = minerva_handler._parse_minerva_cover_url(ucov or "")
+                if not parsed:
+                    continue
+                sys_name, fname = parsed
+                stem = minerva_handler._libretro_sanitize_stem(fname)
+                cache_key = hashlib.sha1(f"v3:{sys_name}/{stem}".encode("utf-8")).hexdigest()
+                cached = cover_index.get(cache_key)
+                if cached is None:
+                    continue
+                dedup = (
+                    f"g:{gid}"
+                    if gid is not None
+                    else (
+                        minerva_handler._canonical_group_id(rname or rnotags or rfsname or "")
+                        or cache_key
+                    )
                 )
+                if dedup in seen_keys:
+                    continue
+                seen_keys.add(dedup)
+                todo.append((int(rid), cached))
+
+            print(
+                f"  -> [{p_idx}/{len(platforms)}] {pname} (id={pid}): {len(rows)} pending, {len(todo)} unique covers to write",
+                flush=True,
             )
-            if dedup in seen_keys:
-                continue
-            seen_keys.add(dedup)
-            todo.append((int(rid), cached))
 
-        print(
-            f"  -> [{p_idx}/{len(platforms)}] {pname} (id={pid}): {len(rows)} pending, {len(todo)} unique covers to write",
-            flush=True,
-        )
+            p_migrated = 0
+            chunk_size = 200
+            sem = asyncio.Semaphore(4)
 
-        p_migrated = 0
-        chunk_size = 200
-        sem = asyncio.Semaphore(8)
-
-        for i in range(0, len(todo), chunk_size):
-            batch = todo[i : i + chunk_size]
-            batch_ids = [rid for rid, _ in batch]
-            with sync_session.begin() as session:
-                roms_by_id = {
-                    r.id: r
-                    for r in session.scalars(
-                        select(Rom)
-                        .options(joinedload(Rom.platform))
-                        .where(Rom.id.in_(batch_ids))
-                    ).all()
-                }
-                # Detach needed attributes before async file/PIL work
-                rom_objs = {rid: roms_by_id[rid] for rid in batch_ids if rid in roms_by_id}
-
-            updates: list[dict[str, object]] = []
-
-            async def _process_one(rid: int, cached_path: Path) -> None:
-                nonlocal skipped_bad
-                rom = rom_objs.get(rid)
-                if rom is None:
-                    return
-                async with sem:
-                    try:
-                        content = cached_path.read_bytes()
-                        if not _is_valid_image(content):
-                            skipped_bad += 1
-                            return
-                        ext = (
-                            cached_path.suffix.lstrip(".")
-                            or minerva_handler._detect_image_ext(content).lstrip(".")
-                            or "png"
-                        )
-                        path_cover_l, path_cover_s = await fs_resource_handler.store_artwork(
-                            rom, BytesIO(content), ext
-                        )
-                        if path_cover_s or path_cover_l:
-                            patch: dict[str, object] = {"id": rid, "has_cover": True}
-                            if path_cover_s:
-                                patch["path_cover_s"] = path_cover_s
-                            if path_cover_l:
-                                patch["path_cover_l"] = path_cover_l
-                            if rom.url_cover and rom.url_cover.startswith("/api/minerva/cover"):
-                                patch["url_cover"] = ""
-                            updates.append(patch)
-                    except Exception:
-                        skipped_bad += 1
-
-            await asyncio.gather(*(_process_one(rid, cp) for rid, cp in batch))
-
-            if updates:
+            for i in range(0, len(todo), chunk_size):
+                batch = todo[i : i + chunk_size]
+                batch_ids = [rid for rid, _ in batch]
                 with sync_session.begin() as session:
-                    session.execute(update(Rom), updates)
-                p_migrated += len(updates)
-                migrated += len(updates)
-                print(f"     ... {pname}: {p_migrated}/{len(todo)}", flush=True)
+                    roms_by_id = {
+                        r.id: r
+                        for r in session.scalars(
+                            select(Rom)
+                            .options(joinedload(Rom.platform))
+                            .where(Rom.id.in_(batch_ids))
+                        ).all()
+                    }
+                    rom_objs = {rid: roms_by_id[rid] for rid in batch_ids if rid in roms_by_id}
 
-        p_shared = 0
-        try:
-            with sync_session.begin() as session:
-                if hasattr(minerva_handler, "_regroup_platform_roms_by_title"):
-                    minerva_handler._regroup_platform_roms_by_title(session, pid)
-            if hasattr(minerva_handler, "_share_existing_covers_for_platform"):
-                p_shared = minerva_handler._share_existing_covers_for_platform(pid)
-                shared += p_shared
-        except Exception as exc:
-            print(f"  ! Regroup/share warning on platform {pid}: {exc}", flush=True)
-        print(f"     ✓ {pname}: migrated={p_migrated}, shared={p_shared}", flush=True)
+                updates: list[dict[str, object]] = []
+
+                async def _process_one(rid: int, cached_path: Path) -> None:
+                    nonlocal skipped_bad
+                    rom = rom_objs.get(rid)
+                    if rom is None:
+                        return
+                    async with sem:
+                        try:
+                            content = cached_path.read_bytes()
+                            if not _is_valid_image(content):
+                                skipped_bad += 1
+                                return
+                            ext = (
+                                cached_path.suffix.lstrip(".")
+                                or minerva_handler._detect_image_ext(content).lstrip(".")
+                                or "png"
+                            )
+                            path_cover_l, path_cover_s = await fs_resource_handler.store_artwork(
+                                rom, BytesIO(content), ext
+                            )
+                            if path_cover_s or path_cover_l:
+                                patch: dict[str, object] = {"id": rid, "has_cover": True}
+                                if path_cover_s:
+                                    patch["path_cover_s"] = path_cover_s
+                                if path_cover_l:
+                                    patch["path_cover_l"] = path_cover_l
+                                if rom.url_cover and rom.url_cover.startswith("/api/minerva/cover"):
+                                    patch["url_cover"] = ""
+                                updates.append(patch)
+                        except Exception:
+                            skipped_bad += 1
+
+                await asyncio.gather(*(_process_one(rid, cp) for rid, cp in batch))
+
+                if updates:
+                    with sync_session.begin() as session:
+                        session.execute(update(Rom), updates)
+                    p_migrated += len(updates)
+                    migrated += len(updates)
+                    print(f"     ... {pname}: {p_migrated}/{len(todo)}", flush=True)
+
+            p_shared = 0
+            try:
+                with sync_session.begin() as session:
+                    if hasattr(minerva_handler, "_regroup_platform_roms_by_title"):
+                        minerva_handler._regroup_platform_roms_by_title(session, pid)
+                if hasattr(minerva_handler, "_share_existing_covers_for_platform"):
+                    p_shared = minerva_handler._share_existing_covers_for_platform(pid)
+                    shared += p_shared
+            except Exception as exc:
+                print(f"  ! Regroup/share warning on platform {pid}: {exc}", flush=True)
+            print(f"     ✓ {pname}: migrated={p_migrated}, shared={p_shared}", flush=True)
+
+    await asyncio.gather(
+        *(_process_platform(p_idx, pid, pname) for p_idx, (pid, pname) in enumerate(platforms, start=1))
+    )
 
     print(
         f"[3/5] Migrated {migrated} covers, shared {shared} sibling covers (skipped corrupt: {skipped_bad}).",
