@@ -1008,6 +1008,26 @@ def get_cover_prefetch_status(platform_id: int) -> dict[str, Any]:
     ready = 0
     miss = 0
     now = time.time()
+    try:
+        from sqlalchemy import func, select
+        from handler.database.base_handler import sync_session
+        from models.rom import Rom
+
+        with sync_session.begin() as session:
+            native_ready = session.scalar(
+                select(func.count(Rom.id)).where(
+                    Rom.platform_id == platform_id,
+                    Rom.path_cover_small.is_not(None),
+                    Rom.path_cover_small != "",
+                )
+            ) or 0
+            total_roms = session.scalar(
+                select(func.count(Rom.id)).where(Rom.platform_id == platform_id)
+            ) or 0
+    except Exception:
+        native_ready = 0
+        total_roms = len(targets)
+
     for system_name, file_name in targets:
         stem = _libretro_sanitize_stem(file_name)
         key = hashlib.sha1(f"v3:{system_name}/{stem}".encode("utf-8")).hexdigest()
@@ -1018,58 +1038,145 @@ def get_cover_prefetch_status(platform_id: int) -> dict[str, Any]:
             miss += 1
     task = _COVER_PREFETCH_TASKS.get(platform_id)
     running = bool(task and not task.done())
+    effective_ready = max(ready, int(native_ready))
+    effective_total = max(len(targets) + int(native_ready), int(total_roms))
     return {
         "platform_id": platform_id,
-        "total": len(targets),
-        "ready": ready,
+        "total": effective_total,
+        "ready": effective_ready,
         "miss": miss,
-        "done": ready + miss,
+        "done": min(effective_total, effective_ready + miss),
         "running": running,
     }
+
+
+async def _store_cloud_rom_cover(
+    rom_id: int,
+    content: bytes,
+    ext: str,
+) -> bool:
+    """Persist fetched cover bytes directly into RomM's native `resources/` via fs_resource_handler."""
+    from io import BytesIO
+    from sqlalchemy import select
+    from sqlalchemy.orm import joinedload
+    from handler.database.base_handler import sync_session
+    from handler.filesystem import fs_resource_handler
+    from models.rom import Rom
+
+    with sync_session.begin() as session:
+        rom = session.scalar(
+            select(Rom).options(joinedload(Rom.platform)).where(Rom.id == rom_id)
+        )
+        if rom is None:
+            return False
+        path_cover_l, path_cover_s = await fs_resource_handler.store_artwork(
+            rom, BytesIO(content), ext.lstrip(".") or "png"
+        )
+        if not path_cover_s and not path_cover_l:
+            return False
+        if path_cover_s:
+            rom.path_cover_s = path_cover_s
+        if path_cover_l:
+            rom.path_cover_l = path_cover_l
+        rom.has_cover = True
+        if rom.url_cover and rom.url_cover.startswith("/api/minerva/cover"):
+            rom.url_cover = ""
+        return True
+
+
+async def _migrate_minerva_covers_to_resources(platform_id: int) -> int:
+    """Move any existing `minerva_covers/` files for this platform into native `resources/`."""
+    from sqlalchemy import or_, select
+    from handler.database.base_handler import sync_session
+    from models.rom import Rom
+
+    covers = _covers_dir()
+    with sync_session.begin() as session:
+        rows = session.execute(
+            select(Rom.id, Rom.url_cover).where(
+                Rom.platform_id == platform_id,
+                Rom.url_cover.like("/api/minerva/cover%"),
+                or_(Rom.path_cover_small.is_(None), Rom.path_cover_small == ""),
+            )
+        ).all()
+
+    migrated = 0
+    used_cache_files: list[Path] = []
+    for rid, ucov in rows:
+        parsed = _parse_minerva_cover_url(ucov or "")
+        if not parsed:
+            continue
+        sys_name, fname = parsed
+        stem = _libretro_sanitize_stem(fname)
+        key = hashlib.sha1(f"v3:{sys_name}/{stem}".encode("utf-8")).hexdigest()
+        cached = _find_cached_cover(covers, key)
+        if cached is None or not cached.is_file():
+            continue
+        try:
+            content = cached.read_bytes()
+            ext = cached.suffix.lstrip(".") or _detect_image_ext(content).lstrip(".") or "png"
+            if await _store_cloud_rom_cover(int(rid), content, ext):
+                migrated += 1
+                used_cache_files.append(cached)
+        except Exception as exc:
+            log.warning(f"Minerva: cover migration failed for rom {rid}: {exc}")
+
+    for p in used_cache_files:
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return migrated
 
 
 async def _run_cover_prefetch(platform_id: int) -> None:
     try:
         _backfill_missing_cover_urls(platform_id)
+        await _migrate_minerva_covers_to_resources(platform_id)
         _share_existing_covers_for_platform(platform_id)
     except Exception as exc:
         log.warning(f"Minerva: cover backfill warning for platform {platform_id}: {exc}")
-    targets = _list_platform_cover_targets(platform_id)
-    if not targets:
-        return
-    platform_igdb_id: int | None = None
-    platform_slug: str = ""
-    platform_ss_id: int | None = None
-    try:
-        from sqlalchemy import select
-        from handler.database.base_handler import sync_session
-        from models.platform import Platform
 
-        with sync_session.begin() as session:
-            prow = session.execute(
-                select(Platform.igdb_id, Platform.slug, Platform.ss_id).where(
-                    Platform.id == platform_id
-                )
-            ).first()
-            if prow:
-                platform_igdb_id, platform_slug, platform_ss_id = prow
-    except Exception:
-        platform_igdb_id = None
-        platform_slug = ""
-        platform_ss_id = None
+    from sqlalchemy import or_, select
+    from handler.database.base_handler import sync_session
+    from models.platform import Platform
+    from models.rom import Rom
+
+    with sync_session.begin() as session:
+        rom_rows = session.execute(
+            select(Rom.id, Rom.url_cover).where(
+                Rom.platform_id == platform_id,
+                Rom.url_cover.like("/api/minerva/cover%"),
+                or_(Rom.path_cover_small.is_(None), Rom.path_cover_small == ""),
+            )
+        ).all()
+        prow = session.execute(
+            select(Platform.igdb_id, Platform.slug, Platform.ss_id).where(
+                Platform.id == platform_id
+            )
+        ).first()
+
+    if not rom_rows:
+        return
+
+    platform_igdb_id, platform_slug, platform_ss_id = (
+        prow if prow else (None, "", None)
+    )
 
     covers = _covers_dir()
     now = time.time()
-    pending: list[tuple[str, str, str, Path]] = []
-    for system_name, file_name in targets:
+    pending: list[tuple[int, str, str, Path]] = []
+    for rid, ucov in rom_rows:
+        parsed = _parse_minerva_cover_url(ucov or "")
+        if not parsed:
+            continue
+        system_name, file_name = parsed
         stem = _libretro_sanitize_stem(file_name)
         key = hashlib.sha1(f"v3:{system_name}/{stem}".encode("utf-8")).hexdigest()
         miss_path = covers / f"{key}.miss"
-        if _find_cached_cover(covers, key) is not None:
-            continue
         if miss_path.is_file() and (now - miss_path.stat().st_mtime) < 86400:
             continue
-        pending.append((system_name, file_name, key, miss_path))
+        pending.append((int(rid), system_name, file_name, miss_path))
 
     if not pending:
         return
@@ -1077,7 +1184,9 @@ async def _run_cover_prefetch(platform_id: int) -> None:
     sem = asyncio.Semaphore(3)
     chunk_size = 50
     async with httpx2.AsyncClient(follow_redirects=True, timeout=15.0) as client:
-        async def _fetch_one(system_name: str, file_name: str, key: str, miss_path: Path) -> None:
+        async def _fetch_one(
+            rid: int, system_name: str, file_name: str, miss_path: Path
+        ) -> None:
             async with sem:
                 content, had_error = await _fetch_multi_source_cover_bytes(
                     client,
@@ -1088,8 +1197,8 @@ async def _run_cover_prefetch(platform_id: int) -> None:
                     platform_ss_id=platform_ss_id,
                 )
                 if content:
-                    ext = _detect_image_ext(content) or ".png"
-                    (covers / f"{key}{ext}").write_bytes(content)
+                    ext = (_detect_image_ext(content) or ".png").lstrip(".")
+                    await _store_cloud_rom_cover(rid, content, ext)
                     miss_path.unlink(missing_ok=True)
                     return
                 if not had_error:
@@ -1098,10 +1207,15 @@ async def _run_cover_prefetch(platform_id: int) -> None:
         for i in range(0, len(pending), chunk_size):
             batch = pending[i : i + chunk_size]
             await asyncio.gather(
-                *(_fetch_one(s, f, k, mp) for s, f, k, mp in batch),
+                *(_fetch_one(rid, s, f, mp) for rid, s, f, mp in batch),
                 return_exceptions=True,
             )
             await asyncio.sleep(0.15)
+
+    try:
+        _share_existing_covers_for_platform(platform_id)
+    except Exception:
+        pass
 
 
 def _backfill_missing_cover_urls(platform_id: int) -> None:

@@ -29,6 +29,7 @@ import { storeToRefs } from "pinia";
 import { computed, inject } from "vue";
 import { useI18n } from "vue-i18n";
 import PlatformSelect from "@/components/shared/PlatformSelect.vue";
+import { useMinervaCloud } from "@/composables/useMinervaCloud";
 import {
   RButton,
   RDrawer,
@@ -67,6 +68,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const { cloudEnabled } = useMinervaCloud();
 const emitter = inject<Emitter<Events>>("emitter");
 const filter = storeGalleryFilter();
 const auth = storeAuth();
@@ -210,16 +212,6 @@ const baseBoolFilters: BoolFilterConfig[] = [
     value: filterPlayables,
   },
   {
-    label: "本地 / 雲端",
-    icon: "mdi-harddisk",
-    yesIcon: "mdi-cloud-outline",
-    noIcon: "mdi-harddisk",
-    yesAria: "只顯示雲端 (Cloud)",
-    noAria: "只顯示本地已有 ROM",
-    noFirst: true,
-    value: filterMissing,
-  },
-  {
     label: t("platform.show-physical"),
     icon: "mdi-cube-outline",
     yesIcon: "mdi-cube-outline",
@@ -275,6 +267,17 @@ const baseBoolFilters: BoolFilterConfig[] = [
   },
 ];
 
+const localCloudFilter: BoolFilterConfig = {
+  label: "本地 / 雲端",
+  icon: "mdi-harddisk",
+  yesIcon: "mdi-cloud-outline",
+  noIcon: "mdi-harddisk",
+  yesAria: "只顯示雲端 (Cloud)",
+  noAria: "只顯示本地已有 ROM",
+  noFirst: true,
+  value: filterMissing,
+};
+
 const ownedOnSteamFilter: BoolFilterConfig = {
   label: t("platform.show-owned-on-steam"),
   icon: "mdi-steam",
@@ -287,11 +290,15 @@ const ownedOnSteamFilter: BoolFilterConfig = {
 
 // Only a linked Steam account has a library to filter by. A filter already set
 // (from a shared link, say) stays listed so it can be cleared.
-const boolFilters = computed(() =>
-  auth.user?.steam_id || filterOwnedOnSteam.value !== null
-    ? [...baseBoolFilters, ownedOnSteamFilter]
-    : baseBoolFilters,
-);
+const boolFilters = computed(() => [
+  ...baseBoolFilters,
+  ...(cloudEnabled.value || filterMissing.value !== null
+    ? [localCloudFilter]
+    : []),
+  ...(auth.user?.steam_id || filterOwnedOnSteam.value !== null
+    ? [ownedOnSteamFilter]
+    : []),
+]);
 
 function setTri(cfg: BoolFilterConfig, v: TriValue) {
   cfg.value.value = triToBool(v);
