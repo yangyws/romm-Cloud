@@ -1198,6 +1198,8 @@ def _share_existing_covers_for_platform(platform_id: int) -> int:
             patch: dict[str, Any] = {"id": rid}
             if d_small:
                 patch["path_cover_small"] = d_small
+                if ucov and ucov.startswith("/api/minerva/cover"):
+                    patch["url_cover"] = ""
             if d_large:
                 patch["path_cover_large"] = d_large
             if d_ucov and not d_small:

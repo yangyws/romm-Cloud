@@ -857,10 +857,13 @@ async def _identify_rom(
                 if d_small:
                     patch["path_cover_s"] = d_small
                     _added_rom.path_cover_s = d_small
+                    if _added_rom.url_cover and _added_rom.url_cover.startswith("/api/minerva/cover"):
+                        patch["url_cover"] = ""
+                        _added_rom.url_cover = ""
                 if d_large:
                     patch["path_cover_l"] = d_large
                     _added_rom.path_cover_l = d_large
-                if d_ucov and not _added_rom.url_cover:
+                if d_ucov and not d_small and not _added_rom.url_cover:
                     patch["url_cover"] = d_ucov
                     _added_rom.url_cover = d_ucov
                 if d_small or d_large:
