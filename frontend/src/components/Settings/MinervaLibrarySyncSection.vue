@@ -176,12 +176,7 @@ async function saveCloudConfig(clearUrl = false) {
       cloudConfig.value.archive_url = "";
       catalog.value = [];
       selectedCatalogPath.value = "";
-      const cleared = data.cleared_missing ?? 0;
-      snackbar.success(
-        cleared > 0
-          ? `已停用並清除 ${cleared} 筆未下載雲端資料（本地已下載 ROM 均保留）`
-          : "已停用並清除雲端清單網址",
-      );
+      snackbar.success("已停用並隱藏雲端清單（已下載的本地 ROM 不受影響）");
     } else {
       snackbar.success("已儲存雲端清單設定，正在載入目錄...");
       await bootstrap();

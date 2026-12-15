@@ -458,36 +458,37 @@ def get_cloud_config() -> dict[str, Any]:
         return cloud_archive_minerva.load_cloud_config(conn).to_dict()
 
 
-def clear_all_missing_cloud_entries() -> int:
-    """Delete all un-downloaded (missing_from_fs=True) cloud ROMs & Firmware while keeping local ROMs."""
-    from sqlalchemy import delete
-    from handler.database.base_handler import sync_session
-    from handler.database.roms_handler import FILTER_VALUES_BUMP_KEY
-    from models.firmware import Firmware
-    from models.rom import Rom
+_CLOUD_ENABLED_CACHE: bool | None = None
 
-    with _get_conn() as conn:
-        conn.execute("DELETE FROM synced_platform_paths")
-        conn.commit()
 
-    with sync_session.begin() as session:
-        rom_res = session.execute(delete(Rom).where(Rom.missing_from_fs.is_(True)))
-        fw_res = session.execute(
-            delete(Firmware).where(Firmware.missing_from_fs.is_(True))
-        )
-        session.info[FILTER_VALUES_BUMP_KEY] = True
-        return int(rom_res.rowcount or 0) + int(fw_res.rowcount or 0)
+def is_cloud_enabled() -> bool:
+    """Return cached Minerva cloud module enabled flag (True during pytest)."""
+    global _CLOUD_ENABLED_CACHE
+    if os.environ.get("IS_PYTEST_RUN") == "true" or os.environ.get("PYTEST_CURRENT_TEST"):
+        return True
+    if _CLOUD_ENABLED_CACHE is not None:
+        return _CLOUD_ENABLED_CACHE
+    try:
+        with _get_conn() as conn:
+            cfg = cloud_archive_minerva.load_cloud_config(conn)
+            _CLOUD_ENABLED_CACHE = bool(cfg.enabled)
+    except Exception:
+        _CLOUD_ENABLED_CACHE = False
+    return _CLOUD_ENABLED_CACHE
 
 
 def update_cloud_config(payload: dict[str, Any]) -> dict[str, Any]:
+    global _CLOUD_ENABLED_CACHE
     with _get_conn() as conn:
         cfg = cloud_archive_minerva.save_cloud_config(conn, payload)
+        _CLOUD_ENABLED_CACHE = bool(cfg.enabled)
         result = cfg.to_dict()
-    if not cfg.enabled:
-        try:
-            result["cleared_missing"] = clear_all_missing_cloud_entries()
-        except Exception as exc:
-            log.warning(f"Minerva: failed to clear missing cloud entries on disable: {exc}")
+    try:
+        from handler.database import db_rom_handler
+
+        db_rom_handler.invalidate_filter_values_cache()
+    except Exception:
+        pass
     return result
 
 

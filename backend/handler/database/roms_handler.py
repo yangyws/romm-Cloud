@@ -1909,6 +1909,11 @@ class DBRomsHandler(DBBaseHandler):
 
         if filters.missing is not None:
             query = self._filter_by_missing_from_fs(query, value=filters.missing)
+        else:
+            from handler import minerva_handler
+
+            if not minerva_handler.is_cloud_enabled():
+                query = self._filter_by_missing_from_fs(query, value=False)
 
         if filters.physical is not None:
             query = query.filter(Rom.is_physical.is_(filters.physical))
