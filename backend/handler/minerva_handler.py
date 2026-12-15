@@ -1017,8 +1017,8 @@ def get_cover_prefetch_status(platform_id: int) -> dict[str, Any]:
             native_ready = session.scalar(
                 select(func.count(Rom.id)).where(
                     Rom.platform_id == platform_id,
-                    Rom.path_cover_small.is_not(None),
-                    Rom.path_cover_small != "",
+                    Rom.path_cover_s.is_not(None),
+                    Rom.path_cover_s != "",
                 )
             ) or 0
             total_roms = session.scalar(
@@ -1096,7 +1096,7 @@ async def _migrate_minerva_covers_to_resources(platform_id: int) -> int:
             select(Rom.id, Rom.url_cover).where(
                 Rom.platform_id == platform_id,
                 Rom.url_cover.like("/api/minerva/cover%"),
-                or_(Rom.path_cover_small.is_(None), Rom.path_cover_small == ""),
+                or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""),
             )
         ).all()
 
@@ -1156,7 +1156,7 @@ async def _run_cover_prefetch(platform_id: int) -> None:
             .where(
                 Rom.platform_id == platform_id,
                 Rom.url_cover.like("/api/minerva/cover%"),
-                or_(Rom.path_cover_small.is_(None), Rom.path_cover_small == ""),
+                or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""),
             )
         ).all()
         prow = session.execute(
@@ -1297,8 +1297,8 @@ def _share_existing_covers_for_platform(platform_id: int) -> int:
                 Rom.fs_name_no_tags,
                 Rom.fs_name,
                 Rom.url_cover,
-                Rom.path_cover_small,
-                Rom.path_cover_large,
+                Rom.path_cover_s,
+                Rom.path_cover_l,
                 RomSiblingGroup.group_id,
             )
             .outerjoin(RomSiblingGroup, RomSiblingGroup.rom_id == Rom.id)
@@ -1358,11 +1358,11 @@ def _share_existing_covers_for_platform(platform_id: int) -> int:
             d_ucov, d_small, d_large = donor
             patch: dict[str, Any] = {"id": rid}
             if d_small:
-                patch["path_cover_small"] = d_small
+                patch["path_cover_s"] = d_small
                 if ucov and ucov.startswith("/api/minerva/cover"):
                     patch["url_cover"] = ""
             if d_large:
-                patch["path_cover_large"] = d_large
+                patch["path_cover_l"] = d_large
             if d_ucov and not d_small:
                 patch["url_cover"] = d_ucov
             if len(patch) > 1:
@@ -1395,8 +1395,8 @@ def find_existing_cover_for_rom(
             Rom.fs_name_no_tags,
             Rom.fs_name,
             Rom.url_cover,
-            Rom.path_cover_small,
-            Rom.path_cover_large,
+            Rom.path_cover_s,
+            Rom.path_cover_l,
         ).where(Rom.platform_id == platform_id)
         if exclude_rom_id is not None:
             stmt = stmt.where(Rom.id != exclude_rom_id)
@@ -2948,7 +2948,7 @@ def _mark_or_scan_imported_rom(
 
                 with sync_session.begin() as session:
                     rrow = session.execute(
-                        select(Rom.platform_id, Rom.path_cover_small).where(
+                        select(Rom.platform_id, Rom.path_cover_s).where(
                             Rom.id == target_rom_id
                         )
                     ).first()

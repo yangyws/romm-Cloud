@@ -52,7 +52,7 @@ async def main() -> None:
                 select(Rom.id, Rom.url_cover).where(
                     Rom.platform_id == pid,
                     Rom.url_cover.like("/api/minerva/cover%"),
-                    or_(Rom.path_cover_small.is_(None), Rom.path_cover_small == ""),
+                    or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""),
                 )
             ).all()
 
@@ -126,7 +126,7 @@ async def main() -> None:
     # Clean up unreferenced duplicate cover files under resources/roms/<pid>/<rid>/cover/
     with sync_session.begin() as session:
         ref_rows = session.execute(
-            select(Rom.path_cover_small, Rom.path_cover_large)
+            select(Rom.path_cover_s, Rom.path_cover_l)
         ).all()
     referenced = {
         p.strip("/")
