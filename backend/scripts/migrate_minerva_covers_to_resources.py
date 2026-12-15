@@ -250,7 +250,11 @@ async def main() -> None:
         for cover_dir in res_root.glob("*/*/cover"):
             if not cover_dir.is_dir():
                 continue
-            for f in cover_dir.iterdir():
+            try:
+                entries = list(cover_dir.iterdir())
+            except OSError:
+                continue
+            for f in entries:
                 if not f.is_file():
                     continue
                 rel = str(f.relative_to(fs_resource_handler.base_path)).strip("/")
