@@ -167,6 +167,7 @@ interface BoolFilterConfig {
   noIcon: string;
   yesAria: string;
   noAria: string;
+  noFirst?: boolean;
   // The two-way ref of the underlying `boolean | null`.
   value: { value: boolean | null };
 }
@@ -209,12 +210,13 @@ const baseBoolFilters: BoolFilterConfig[] = [
     value: filterPlayables,
   },
   {
-    label: "雲端 (Cloud)",
-    icon: "mdi-cloud-outline",
+    label: "本地 / 雲端",
+    icon: "mdi-harddisk",
     yesIcon: "mdi-cloud-outline",
     noIcon: "mdi-harddisk",
     yesAria: "只顯示雲端 (Cloud)",
     noAria: "只顯示本地已有 ROM",
+    noFirst: true,
     value: filterMissing,
   },
   {
@@ -295,26 +297,25 @@ function setTri(cfg: BoolFilterConfig, v: TriValue) {
   cfg.value.value = triToBool(v);
 }
 function triItems(cfg: BoolFilterConfig) {
-  return [
-    {
-      id: "all" as const,
-      icon: "mdi-circle-outline",
-      ariaLabel: t("platform.show-all"),
-      title: t("common.all"),
-    },
-    {
-      id: "yes" as const,
-      icon: cfg.yesIcon,
-      ariaLabel: cfg.yesAria,
-      title: cfg.yesAria,
-    },
-    {
-      id: "no" as const,
-      icon: cfg.noIcon,
-      ariaLabel: cfg.noAria,
-      title: cfg.noAria,
-    },
-  ];
+  const allItem = {
+    id: "all" as const,
+    icon: "mdi-circle-outline",
+    ariaLabel: t("platform.show-all"),
+    title: t("common.all"),
+  };
+  const yesItem = {
+    id: "yes" as const,
+    icon: cfg.yesIcon,
+    ariaLabel: cfg.yesAria,
+    title: cfg.yesAria,
+  };
+  const noItem = {
+    id: "no" as const,
+    icon: cfg.noIcon,
+    ariaLabel: cfg.noAria,
+    title: cfg.noAria,
+  };
+  return cfg.noFirst ? [allItem, noItem, yesItem] : [allItem, yesItem, noItem];
 }
 
 // ── Multi-select sections ──────────────────────────────────────
