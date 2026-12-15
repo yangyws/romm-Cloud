@@ -1517,15 +1517,16 @@ async def scan_platforms(
         try:
             from handler import minerva_handler
 
-            minerva_handler.regroup_and_share_covers_for_platforms(
-                [
-                    db_platforms_by_slug[slug].id
-                    for slug in platforms_to_scan
-                    if slug in db_platforms_by_slug
-                ]
-            )
+            scanned_pids = [
+                db_platforms_by_slug[slug].id
+                for slug in platforms_to_scan
+                if slug in db_platforms_by_slug
+            ]
+            if not roms_ids and scan_type != ScanType.HASHES and minerva_handler.is_cloud_enabled():
+                await minerva_handler.sync_cloud_for_platforms(scanned_pids)
+            minerva_handler.regroup_and_share_covers_for_platforms(scanned_pids)
         except Exception as e:
-            log.warning(f"Minerva post-scan regroup/cover-share skipped: {e}")
+            log.warning(f"Minerva post-scan sync/regroup skipped: {e}")
 
         # The library changed; drop the cached gallery sidecars.
         db_rom_handler.invalidate_filter_values_cache()

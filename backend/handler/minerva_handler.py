@@ -1446,6 +1446,63 @@ def regroup_and_share_covers_for_platforms(platform_ids: list[int]) -> None:
             log.warning(f"Minerva: regroup/share failed for platform {pid}: {exc}")
 
 
+async def sync_cloud_for_platforms(platform_ids: list[int]) -> None:
+    """When cloud module is enabled, sync cloud ROMs/BIOS/zh-TW/covers for scanned platforms."""
+    if not is_cloud_enabled() or not platform_ids:
+        return
+    from handler.database import db_platform_handler
+
+    try:
+        catalog = await fetch_online_catalog(force_refresh=False)
+    except Exception as exc:
+        log.warning(f"Minerva: cloud catalog fetch skipped during scan: {exc}")
+        catalog = []
+
+    by_path = {str(item.get("path") or ""): item for item in catalog if item.get("path")}
+
+    def _norm_key(val: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "", (val or "").lower())
+
+    by_norm_name: dict[str, dict[str, Any]] = {}
+    for item in catalog:
+        nk = _norm_key(str(item.get("name") or ""))
+        if nk and nk not in by_norm_name:
+            by_norm_name[nk] = item
+
+    seen: set[int] = set()
+    for pid in platform_ids:
+        if pid in seen:
+            continue
+        seen.add(pid)
+        paths = get_synced_paths(pid)
+        if not paths and catalog:
+            plat = db_platform_handler.get_platform(pid)
+            if plat:
+                for cand in (
+                    plat.custom_name or "",
+                    plat.name or "",
+                    plat.slug or "",
+                    plat.fs_slug or "",
+                ):
+                    matched = by_norm_name.get(_norm_key(cand))
+                    if matched and matched.get("path"):
+                        paths = [str(matched["path"])]
+                        break
+        for p in paths:
+            item = by_path.get(p)
+            name = str(item.get("name") or "") if item else ""
+            try:
+                await sync_library_for_platform(
+                    platform_id=pid,
+                    path=p,
+                    name=name,
+                )
+            except Exception as exc:
+                log.warning(
+                    f"Minerva: cloud sync failed for platform {pid} ({p}): {exc}"
+                )
+
+
 def start_cover_prefetch(platform_id: int) -> dict[str, Any]:
     existing = _COVER_PREFETCH_TASKS.get(platform_id)
     if not existing or existing.done():
