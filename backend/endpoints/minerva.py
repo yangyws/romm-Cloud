@@ -323,7 +323,7 @@ async def get_cloud_bindings(request: Request):
 
 
 @protected_route(router.post, "/library/bind", [Scope.PLATFORMS_WRITE])
-async def bind_cloud_library(request: Request, payload: LibrarySyncPayload):
+async def bind_cloud_library(request: Request, payload: SyncLibraryPayload):
     try:
         paths = minerva_handler.bind_platform_cloud_path(
             payload.platform_id, payload.path
