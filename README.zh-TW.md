@@ -22,26 +22,15 @@
 
 ---
 
-# 🚀 `romm-Cloud` 專屬擴充：雲端清單與按需下載模組
+# 🚀 `romm-Cloud` 專屬擴充功能
 
-本分支（`yangyws/romm-Cloud`）基於官方 [RomM (`rommapp/romm`)](https://github.com/rommapp/romm) 打造，完整保留原版所有功能，並額外提供**可插拔的雲端清單獨立模組 + Aria2 單檔按需 BT 下載**、**台灣繁體中文名稱對照**與 **外部掌機 App（如 [R-Shop-zh](https://github.com/yangyws/R-Shop)）遠端控制 API**：
+本分支（`yangyws/romm-Cloud`）基於官方 [RomM (`rommapp/romm`)](https://github.com/rommapp/romm) 打造，完整保留原版所有功能，並額外增加**可插拔的下載外掛模組**、**5 大來源封面補齊**與**台灣繁體中文名稱對照**：
 
-- **雲端清單整合按需下載**：在各平台獨立「雲端清單」頁籤匯入雲端目錄，並以 Aria2 進行單檔按需下載（`seed-time=0` 下載完成即停種），支援任務總管暫停／繼續／取消與一鍵清除已完成紀錄。
-- **預設停用，未啟用與原版一樣**：未設定雲端來源網址前，所有雲端清單與 BT 相關介面皆自動隱藏，使用體驗與原版 RomM 完全一致。
+- **可插拔下載外掛模組**：提供獨立的下載外掛模組介面，可依需求自行掛載外部來源並管理下載任務。
+- **預設停用，未啟用與原版一樣**：未啟用外掛模組前，所有相關介面皆自動隱藏，使用體驗與原版 RomM 完全一致。
 - **5 大來源封面補齊與每 6 小時全平台背景定期預載**：依序支援 **Libretro → LaunchBox → IGDB → SteamGridDB → ScreenScraper** 補抓封面，啟動後每 6 小時自動在背景巡檢全平台補齊缺漏封面。
 - **「繁體中文對照」獨立頁籤（含定期背景補全）**：內建 `opencc`（`s2twp`）與台灣遊戲譯名修正表，支援逐一比對各平台 CSV SHA 異動與明細顯示，並每 6 小時於背景自動檢查來源與補全中文名稱。
-- **免責與合規聲明**：本專案僅為通用開源管理工具與 Aria2 任務介面，**不內建、亦不提供任何第三方網站網址、種子檔案或受版權保護的 ROM**；請僅用於個人合法備份、開源／公有領域（Public Domain）與自製（Homebrew）遊戲內容，並僅限私人區網或 Tailscale 內網環境使用。
-
-| 方法 | 端點 | 說明 |
-| :--- | :--- | :--- |
-| `POST` | `/api/minerva/download-rom/{rom_id}` | 依 `rom_id` 自動比對雲端索引並啟動 NAS Aria2 單檔 BT 下載，回傳任務 `gid` |
-| `GET` | `/api/minerva/tasks` | 查詢目前 Aria2 BT 任務、下載進度、速度與狀態（可帶 `?platform_folder=` 篩選） |
-| `POST` | `/api/minerva/tasks/{gid}/pause` | 暫停指定 `gid` 的 BT 下載任務 |
-| `POST` | `/api/minerva/tasks/{gid}/resume` | 繼續指定 `gid` 的 BT 下載任務 |
-| `DELETE` | `/api/minerva/tasks/{gid}` | 取消並移除指定 `gid` 的 BT 下載任務 |
-| `DELETE` | `/api/minerva/tasks/clear-finished` | 依 `scope=completed\|error\|finished` 批次清除已入庫或失敗紀錄 |
-| `GET` | `/api/minerva/rom-availability/{rom_id}` | 查詢指定 `rom_id` 是否具備雲端索引 |
-| `POST` | `/api/minerva/library/sync-tw-names` | 依單一平台或全平台逐一檢查 CSV SHA 並同步台灣繁體中文名稱 |
+- **免責與合規聲明**：本專案僅為通用開源管理工具與外掛模組介面，**不內建、亦不提供任何第三方網站網址或受版權保護的 ROM**；請僅用於個人合法備份、開源／公有領域（Public Domain）與自製（Homebrew）遊戲內容，並僅限私人區網或 Tailscale 內網環境使用。
 
 ### Docker 映像檔部署（GHCR）
 
@@ -155,7 +144,7 @@ services:
 - [Cannoli][cannoli]：內建 libretro 核心的 Android 復古遊戲前端，作者 [@CannoliHQ](https://github.com/CannoliHQ)
 - [iiSU][iisu]：視覺優先的 Android 掌機啟動器（目前為 Alpha 階段），作者 [@iisu-network](https://github.com/iisu-network)
 - [Manic EMU][manicemu]：介面流暢的全方位 iOS 模擬器，作者 [@Manic-EMU](https://github.com/Manic-EMU)
-- [R-Shop][r-shop]（與支援本專案雲端 BT 的繁中共存版 [R-Shop-zh](https://github.com/yangyws/R-Shop)）：手把優先的 Android 掌機與電視遊戲管理器，作者 [@AverageConsumer](https://github.com/AverageConsumer)
+- [R-Shop][r-shop]（與繁中擴充版 [R-Shop-zh](https://github.com/yangyws/R-Shop)）：手把優先的 Android 掌機與電視遊戲管理器，作者 [@AverageConsumer](https://github.com/AverageConsumer)
 - [romm-ios-app][romm-ios-app]：原生 iOS 用戶端，作者 [@ilyas-hallak](https://github.com/ilyas-hallak)
 - [RomMMobile][rommmobile]：可將遊戲直接下載至既有前端資料夾的 Android 應用，作者 [@pippopapera](https://github.com/pippopapera)
 - [RomMulus][rommulus]：內建模擬器核心與存檔同步的 Android TV 應用，作者 [@DEV-DUFORD](https://github.com/DEV-DUFORD)

@@ -3,7 +3,7 @@
 <div align="center">
   <img src=".github/resources/isotipo.png" height="180px" width="auto" alt="romm logo">
 
-  <p><b>Language / 語言：</b> <a href="README.md">English</a> | <a href="README.zh-TW.md">繁體中文（含雲端 BT 下載說明）</a></p>
+  <p><b>Language / 語言：</b> <a href="README.md">English</a> | <a href="README.zh-TW.md">繁體中文（含擴充外掛說明）</a></p>
 
   <h3 style="font-size: 25px;">
     A beautiful, powerful, self-hosted ROM manager and player.
