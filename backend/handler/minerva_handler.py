@@ -1210,6 +1210,79 @@ def _share_existing_covers_for_platform(platform_id: int) -> int:
         return len(updates)
 
 
+def find_existing_cover_for_rom(
+    platform_id: int,
+    titles: list[str],
+    exclude_rom_id: int | None = None,
+) -> tuple[str | None, str | None, str | None] | None:
+    """Return (url_cover, path_cover_small, path_cover_large) if a same-title ROM already has a cover."""
+    from sqlalchemy import select
+    from handler.database.base_handler import sync_session
+    from models.rom import Rom
+
+    target_keys = {k for k in (_canonical_group_id(t) for t in titles) if k}
+    if not target_keys:
+        return None
+
+    covers = _covers_dir()
+    with sync_session.begin() as session:
+        stmt = select(
+            Rom.id,
+            Rom.name,
+            Rom.fs_name_no_tags,
+            Rom.fs_name,
+            Rom.url_cover,
+            Rom.path_cover_small,
+            Rom.path_cover_large,
+        ).where(Rom.platform_id == platform_id)
+        if exclude_rom_id is not None:
+            stmt = stmt.where(Rom.id != exclude_rom_id)
+
+        best_url: tuple[str | None, str | None, str | None] | None = None
+        for _rid, rname, rnotags, rfsname, ucov, psmall, plarge in session.execute(stmt).all():
+            if not (psmall or plarge or ucov):
+                continue
+            rom_keys = {
+                k
+                for k in (
+                    _canonical_group_id(t)
+                    for t in (rname or "", rnotags or "", rfsname or "")
+                )
+                if k
+            }
+            if not (target_keys & rom_keys):
+                continue
+            if psmall or plarge:
+                return (ucov, psmall, plarge)
+            parsed = _parse_minerva_cover_url(ucov or "")
+            if parsed:
+                sys_name, fname = parsed
+                stem = _libretro_sanitize_stem(fname)
+                key = hashlib.sha1(f"v3:{sys_name}/{stem}".encode("utf-8")).hexdigest()
+                if _find_cached_cover(covers, key) is not None and best_url is None:
+                    best_url = (ucov, None, None)
+            elif best_url is None:
+                best_url = (ucov, None, None)
+        return best_url
+
+
+def regroup_and_share_covers_for_platforms(platform_ids: list[int]) -> None:
+    """Regroup same-title/zh-TW ROMs and share existing covers across platforms."""
+    from handler.database.base_handler import sync_session
+
+    seen: set[int] = set()
+    for pid in platform_ids:
+        if pid in seen:
+            continue
+        seen.add(pid)
+        try:
+            with sync_session.begin() as session:
+                _regroup_platform_roms_by_title(session, pid)
+            _share_existing_covers_for_platform(pid)
+        except Exception as exc:
+            log.warning(f"Minerva: regroup/share failed for platform {pid}: {exc}")
+
+
 def start_cover_prefetch(platform_id: int) -> dict[str, Any]:
     existing = _COVER_PREFETCH_TASKS.get(platform_id)
     if not existing or existing.done():

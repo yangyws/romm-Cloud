@@ -837,9 +837,43 @@ async def _identify_rom(
     if scan_type == ScanType.HASHES:
         return
 
+    effective_prev_url_cover = rom.url_cover
+    if not _added_rom.path_cover_s:
+        try:
+            from handler import minerva_handler
+
+            donor = minerva_handler.find_existing_cover_for_rom(
+                platform.id,
+                [
+                    _added_rom.name or "",
+                    _added_rom.fs_name_no_tags or "",
+                    _added_rom.fs_name or "",
+                ],
+                exclude_rom_id=_added_rom.id,
+            )
+            if donor:
+                d_ucov, d_small, d_large = donor
+                patch: dict[str, Any] = {}
+                if d_small:
+                    patch["path_cover_s"] = d_small
+                    _added_rom.path_cover_s = d_small
+                if d_large:
+                    patch["path_cover_l"] = d_large
+                    _added_rom.path_cover_l = d_large
+                if d_ucov and not _added_rom.url_cover:
+                    patch["url_cover"] = d_ucov
+                    _added_rom.url_cover = d_ucov
+                if d_small or d_large:
+                    patch["has_cover"] = True
+                if patch:
+                    db_rom_handler.update_rom(_added_rom.id, patch)
+                    effective_prev_url_cover = _added_rom.url_cover
+        except Exception:
+            pass
+
     await download_rom_resources(
         added_rom=_added_rom,
-        previous_url_cover=rom.url_cover,
+        previous_url_cover=effective_prev_url_cover,
         previous_url_manual=rom.url_manual,
         previous_url_screenshots=rom.url_screenshots,
         metadata_sources=metadata_sources,
@@ -1476,6 +1510,19 @@ async def scan_platforms(
                 )
         except Exception as e:
             log.error(f"Couldn't rebuild the sibling groups: {e}")
+
+        try:
+            from handler import minerva_handler
+
+            minerva_handler.regroup_and_share_covers_for_platforms(
+                [
+                    db_platforms_by_slug[slug].id
+                    for slug in platforms_to_scan
+                    if slug in db_platforms_by_slug
+                ]
+            )
+        except Exception as e:
+            log.warning(f"Minerva post-scan regroup/cover-share skipped: {e}")
 
         # The library changed; drop the cached gallery sidecars.
         db_rom_handler.invalidate_filter_values_cache()
