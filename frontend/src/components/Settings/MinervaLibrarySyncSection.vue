@@ -235,6 +235,17 @@ async function bootstrap() {
   }
 }
 
+async function togglePlatformChip(p: PlatformItem) {
+  selectedPlatformId.value = p.id;
+  autoMatchCatalogForPlatform(p);
+  const bound = (bindings.value[p.id] ?? []).length > 0;
+  if (bound) {
+    await handleUnbindPlatform();
+  } else if (selectedCatalogPath.value) {
+    await handleBindPlatform();
+  }
+}
+
 async function handleBindPlatform() {
   if (!selectedPlatformId.value || !selectedCatalogPath.value) return;
   bindingBusy.value = true;
@@ -418,7 +429,23 @@ onMounted(() => {
 
     <div class="r-minerva-sync__form">
       <div class="r-minerva-sync__field">
-        <label>1. 選擇要更新的 RomM 平台</label>
+        <label>1. 點擊平台切換雲端清單（反白＝啟用，再點一次取消反白＝停用）</label>
+        <div class="r-minerva-sync__chips">
+          <button
+            v-for="p in rommPlatforms"
+            :key="p.id"
+            type="button"
+            class="r-minerva-sync__chip"
+            :class="{
+              'r-minerva-sync__chip--active': (bindings[p.id] ?? []).length > 0,
+              'r-minerva-sync__chip--current': selectedPlatformId === p.id,
+            }"
+            :disabled="bindingBusy || loading"
+            @click="togglePlatformChip(p)"
+          >
+            {{ p.display_name || p.name }}
+          </button>
+        </div>
         <select v-model="selectedPlatformId" class="r-minerva-sync__select" :disabled="loading">
           <option v-for="p in rommPlatforms" :key="p.id" :value="p.id">
             {{ p.display_name || p.name }} ({{ p.fs_slug }})
@@ -459,16 +486,7 @@ onMounted(() => {
           @click="handleBindPlatform"
         >
           <RIcon name="mdi-check-circle-outline" />
-          {{ bindingBusy ? "儲存中..." : "啟用此平台雲端清單（由掃描匯入）" }}
-        </RButton>
-        <RButton
-          v-if="currentBoundPaths.length > 0"
-          variant="outlined"
-          :disabled="bindingBusy || syncing"
-          @click="handleUnbindPlatform"
-        >
-          <RIcon name="mdi-close-circle-outline" />
-          取消啟用
+          {{ bindingBusy ? "儲存中..." : "更新此平台對應清單" }}
         </RButton>
         <RButton
           variant="text"
@@ -513,6 +531,35 @@ onMounted(() => {
 .r-minerva-sync__head h2 {
   margin: 0;
   font-size: 1.15rem;
+}
+
+.r-minerva-sync__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.5rem;
+}
+
+.r-minerva-sync__chip {
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.r-minerva-sync__chip--active {
+  background: var(--r-color-primary, #5c6bc0);
+  border-color: var(--r-color-primary, #5c6bc0);
+  color: #fff;
+  font-weight: 600;
+}
+
+.r-minerva-sync__chip--current {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35);
 }
 
 .r-minerva-sync__head p {
