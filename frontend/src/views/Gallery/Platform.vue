@@ -26,12 +26,10 @@ import GalleryTabShell from "@/components/Gallery/GalleryTabShell.vue";
 import PlatformHead from "@/components/Gallery/PlatformHead.vue";
 import ScanPlatformDialog from "@/components/Gallery/ScanPlatformDialog.vue";
 import SettingsTab from "@/components/Gallery/SettingsTab.vue";
-import MinervaPlatformBar from "@/components/Minerva/MinervaPlatformBar.vue";
 import MemoryCardManager from "@/components/Player/MemoryCardManager.vue";
 import { useCan } from "@/composables/useCan";
 import { useConfirm } from "@/composables/useConfirm";
 import { useIsAlive } from "@/composables/useIsAlive";
-import { useMinervaCloud } from "@/composables/useMinervaCloud";
 import { usePageTitle } from "@/composables/usePageTitle";
 import { useRouteQueryParam } from "@/composables/useRouteQueryParam";
 import { useSnackbar } from "@/composables/useSnackbar";
@@ -66,7 +64,6 @@ usePageTitle(() =>
 const deleting = ref(false);
 const scanOpen = ref(false);
 const randomLoading = ref(false);
-const { minervaCloudEnabled, minervaConfigLoaded } = useMinervaCloud();
 
 // Permissions: `useCan` is reactive against the grants store, so the
 // ribbon buttons hide automatically when the user's role changes.
@@ -75,10 +72,9 @@ const canScan = useCan("library.scan");
 const canDownload = useCan("rom.download");
 
 // ── Tabs ─────────────────────────────────────────────────────────
-type TabId = "library" | "minerva" | "firmware" | "settings" | "memory-cards";
+type TabId = "library" | "firmware" | "settings" | "memory-cards";
 const TAB_IDS: readonly TabId[] = [
   "library",
-  "minerva",
   "firmware",
   "settings",
   "memory-cards",
@@ -96,9 +92,6 @@ const tab = useRouteQueryParam("tab", "library", TAB_IDS);
 
 const tabs = computed<RTabNavItem[]>(() => [
   { id: "library", label: t("common.library") },
-  ...(minervaCloudEnabled.value
-    ? [{ id: "minerva", label: "Minerva 雲端清單" }]
-    : []),
   { id: "firmware", label: t("platform.firmware-bios") },
   ...(memoryCardEmulator.value
     ? [{ id: "memory-cards", label: t("play.memory-cards") }]
@@ -115,16 +108,6 @@ watch(
   [tab, memoryCardEmulator, () => streamingStore.configLoaded, currentPlatform],
   ([current, emulator, loadedConfig, platform]) => {
     if (loadedConfig && platform && current === "memory-cards" && !emulator) {
-      tab.value = "library";
-    }
-  },
-  { immediate: true },
-);
-
-watch(
-  [tab, minervaConfigLoaded, minervaCloudEnabled],
-  ([current, loaded, enabled]) => {
-    if (loaded && current === "minerva" && !enabled) {
       tab.value = "library";
     }
   },
@@ -335,25 +318,6 @@ onMounted(() => {
   void loadForId(Number(route.params.platform));
 });
 
-async function onMinervaSynced() {
-  const plat = currentPlatform.value;
-  if (!plat) return;
-  galleryRoms.resetGallery();
-  galleryRoms.setCurrentPlatform(plat);
-  await galleryRoms.fetchInitialMetadata();
-  try {
-    const { data: fresh } = await platformApi.getPlatform(plat.id);
-    if (fresh) {
-      platformsStore.update(fresh);
-      if (galleryRoms.currentPlatform?.id === fresh.id) {
-        galleryRoms.setCurrentPlatform(fresh);
-      }
-    }
-  } catch {
-    // non-fatal
-  }
-}
-
 onBeforeRouteUpdate((to, from) => {
   // Shell saves the previous route's scroll automatically via its own
   // beforeRouteUpdate guard (runs before this one); we just trigger
@@ -540,12 +504,7 @@ async function onDelete() {
       />
     </template>
     <template v-if="currentPlatform">
-      <MinervaPlatformBar
-        v-if="tab === 'minerva'"
-        :platform="currentPlatform"
-        @synced="onMinervaSynced"
-      />
-      <FirmwareTab v-else-if="tab === 'firmware'" :platform="currentPlatform" />
+      <FirmwareTab v-if="tab === 'firmware'" :platform="currentPlatform" />
       <MemoryCardManager
         v-else-if="tab === 'memory-cards' && memoryCardEmulator"
         :emulator="memoryCardEmulator"
