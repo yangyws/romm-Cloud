@@ -934,34 +934,13 @@ async def _fetch_multi_source_cover_bytes(
 
 
 async def get_or_fetch_cover(system_name: str, file_name: str) -> Path | None:
-    """Return cached cover image path, fetching from multi-source on cache miss."""
+    """Return cached cover image path without fetching/writing new minerva cache files."""
     if not system_name or not file_name:
         return None
     stem = _libretro_sanitize_stem(file_name)
     key = hashlib.sha1(f"v3:{system_name}/{stem}".encode("utf-8")).hexdigest()
     covers = _covers_dir()
-    cached = _find_cached_cover(covers, key)
-    miss_path = covers / f"{key}.miss"
-
-    if cached is not None:
-        return cached
-    if miss_path.is_file() and (time.time() - miss_path.stat().st_mtime) < 86400:
-        return None
-
-    async with httpx2.AsyncClient(follow_redirects=True, timeout=15.0) as client:
-        content, had_error = await _fetch_multi_source_cover_bytes(
-            client, system_name, file_name
-        )
-        if content:
-            ext = _detect_image_ext(content) or ".png"
-            out_path = covers / f"{key}{ext}"
-            out_path.write_bytes(content)
-            miss_path.unlink(missing_ok=True)
-            return out_path
-
-    if not had_error:
-        miss_path.touch()
-    return None
+    return _find_cached_cover(covers, key)
 
 
 _COVER_PREFETCH_TASKS: dict[int, asyncio.Task[None]] = {}
@@ -1504,12 +1483,8 @@ async def sync_cloud_for_platforms(platform_ids: list[int]) -> None:
 
 
 def start_cover_prefetch(platform_id: int) -> dict[str, Any]:
-    existing = _COVER_PREFETCH_TASKS.get(platform_id)
-    if not existing or existing.done():
-        _COVER_PREFETCH_TASKS[platform_id] = asyncio.create_task(
-            _run_cover_prefetch(platform_id)
-        )
-    return get_cover_prefetch_status(platform_id)
+    """Disabled: cloud covers now use RomM's native scan into resources/roms/."""
+    return {"platform_id": platform_id, "running": False, "disabled": True}
 
 
 def _repair_legacy_cover_urls_and_misses() -> None:
@@ -2230,20 +2205,13 @@ async def sync_catalog_to_library(
                 continue
             existing_names.add(fname)
 
-            cover_url = ""
-            if libretro_sys:
-                cover_url = (
-                    "/api/minerva/cover"
-                    f"?name={quote(fname, safe='')}&system={quote(libretro_sys, safe='')}"
-                )
-
             rom = Rom(
                 platform_id=platform.id,
                 fs_name=fname,
                 fs_path=rel_fs_path,
                 fs_size_bytes=int(item["size"]),
                 missing_from_fs=True,
-                url_cover=cover_url,
+                url_cover="",
                 regions=_extract_region_tags(fname),
             )
             if not rom.name:
@@ -2291,8 +2259,6 @@ async def sync_catalog_to_library(
         _share_existing_covers_for_platform(platform.id)
     except Exception as exc:
         log.warning(f"Minerva: cover share skipped for platform {platform.id}: {exc}")
-
-    start_cover_prefetch(platform.id)
 
     return {
         "platform_id": platform.id,
