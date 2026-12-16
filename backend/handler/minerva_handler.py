@@ -791,6 +791,19 @@ async def get_or_fetch_cover(system_name: str, file_name: str) -> Path | None:
     return _find_cached_cover(covers, key)
 
 
+def _parse_minerva_cover_url(url_cover: str) -> tuple[str, str] | None:
+    if not url_cover or not url_cover.startswith("/api/minerva/cover"):
+        return None
+    from urllib.parse import parse_qs, urlparse
+
+    qs = parse_qs(urlparse(url_cover).query)
+    name = (qs.get("name") or [""])[0]
+    system = (qs.get("system") or [""])[0]
+    if not name or not system:
+        return None
+    return system, name
+
+
 def get_cover_prefetch_status(platform_id: int) -> dict[str, Any]:
     """Return native cover count for this platform."""
     try:
