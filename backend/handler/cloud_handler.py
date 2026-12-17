@@ -310,6 +310,20 @@ def _get_conn() -> sqlite3.Connection:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sync_jobs (
+            platform_id INTEGER PRIMARY KEY,
+            display_name TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'idle',
+            added INTEGER NOT NULL DEFAULT 0,
+            bios_added INTEGER NOT NULL DEFAULT 0,
+            total_catalog INTEGER NOT NULL DEFAULT 0,
+            error TEXT DEFAULT NULL,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
     conn.commit()
     _SCHEMA_READY_PATH = db_file
     return conn
@@ -1177,6 +1191,95 @@ async def sync_single_platform(platform_id: int) -> dict[str, Any]:
         base["status"] = "error"
         base["error"] = f"{type(exc).__name__}: {exc}"
         return base
+
+
+_ACTIVE_SYNC_TASKS: dict[int, asyncio.Task[Any]] = {}
+
+
+def _write_sync_job(data: dict[str, Any]) -> None:
+    with _get_conn() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO sync_jobs
+                (platform_id, display_name, status, added, bios_added, total_catalog, error, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(data["platform_id"]),
+                str(data.get("display_name") or ""),
+                str(data.get("status") or "idle"),
+                int(data.get("added") or 0),
+                int(data.get("bios_added") or 0),
+                int(data.get("total_catalog") or 0),
+                data.get("error"),
+                int(time.time()),
+            ),
+        )
+        conn.commit()
+
+
+async def _run_sync_platform_job(platform_id: int) -> None:
+    try:
+        res = await sync_single_platform(platform_id)
+        _write_sync_job(res)
+    except Exception as exc:
+        _write_sync_job(
+            {
+                "platform_id": platform_id,
+                "display_name": str(platform_id),
+                "status": "error",
+                "added": 0,
+                "bios_added": 0,
+                "total_catalog": 0,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+        )
+    finally:
+        _ACTIVE_SYNC_TASKS.pop(platform_id, None)
+
+
+def start_sync_single_platform_job(platform_id: int) -> dict[str, Any]:
+    """Queue a background sync job for one platform and return immediately."""
+    existing = _ACTIVE_SYNC_TASKS.get(platform_id)
+    if existing and not existing.done():
+        return get_sync_single_platform_status(platform_id)
+    initial = {
+        "platform_id": platform_id,
+        "display_name": str(platform_id),
+        "status": "running",
+        "added": 0,
+        "bios_added": 0,
+        "total_catalog": 0,
+        "error": None,
+    }
+    _write_sync_job(initial)
+    task = asyncio.create_task(_run_sync_platform_job(platform_id))
+    _ACTIVE_SYNC_TASKS[platform_id] = task
+    return initial
+
+
+def get_sync_single_platform_status(platform_id: int) -> dict[str, Any]:
+    """Read the latest sync job status for a platform from SQLite."""
+    with _get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT platform_id, display_name, status, added, bios_added, total_catalog, error
+            FROM sync_jobs
+            WHERE platform_id = ?
+            """,
+            (platform_id,),
+        ).fetchone()
+    if not row:
+        return {
+            "platform_id": platform_id,
+            "display_name": str(platform_id),
+            "status": "idle",
+            "added": 0,
+            "bios_added": 0,
+            "total_catalog": 0,
+            "error": None,
+        }
+    return dict(row)
 
 
 async def sync_cloud_for_platforms(

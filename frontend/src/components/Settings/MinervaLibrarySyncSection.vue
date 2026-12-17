@@ -240,11 +240,16 @@ async function handleSyncAllCloud() {
         if (!row) break;
         row.status = "running";
         try {
-          const { data } = await api.post<CloudSyncPlatformSummary>(
+          let { data } = await api.post<CloudSyncPlatformSummary>(
             `/minerva/library/sync-platform/${row.platform_id}`,
-            undefined,
-            { timeout: 0 },
           );
+          while (data.status === "running") {
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+            const res = await api.get<CloudSyncPlatformSummary>(
+              `/minerva/library/sync-platform/${row.platform_id}/status`,
+            );
+            data = res.data;
+          }
           row.added = data.added ?? 0;
           row.bios_added = data.bios_added ?? 0;
           row.total_catalog = data.total_catalog ?? 0;
