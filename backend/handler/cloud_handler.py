@@ -199,8 +199,11 @@ def _get_conn() -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout = 60000")
     if _SCHEMA_READY_PATH == db_file and os.path.exists(db_file):
         return conn
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous = NORMAL")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
+    except sqlite3.OperationalError:
+        pass
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS torrents (
@@ -597,31 +600,34 @@ async def sync_online_platform(path: str, name: str = "") -> dict[str, Any]:
         total_size += fsize
         rows_to_insert.append((torrent_id, int(rom_id_str), fname, fname, fsize))
 
-    with _get_conn() as conn:
-        conn.execute("DELETE FROM torrent_files WHERE torrent_id = ?", (torrent_id,))
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO torrents
-                (id, name, info_hash, file_count, total_size, torrent_path, source_type, created_at)
-            VALUES (?, ?, ?, ?, ?, '', 'online', ?)
-            """,
-            (
-                torrent_id,
-                display_name,
-                torrent_id,
-                len(rows_to_insert),
-                total_size,
-                now,
-            ),
-        )
-        conn.executemany(
-            """
-            INSERT INTO torrent_files (torrent_id, file_index, file_path, file_name, size)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            rows_to_insert,
-        )
-        conn.commit()
+    def _save_online_platform_sqlite() -> None:
+        with _get_conn() as conn:
+            conn.execute("DELETE FROM torrent_files WHERE torrent_id = ?", (torrent_id,))
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO torrents
+                    (id, name, info_hash, file_count, total_size, torrent_path, source_type, created_at)
+                VALUES (?, ?, ?, ?, ?, '', 'online', ?)
+                """,
+                (
+                    torrent_id,
+                    display_name,
+                    torrent_id,
+                    len(rows_to_insert),
+                    total_size,
+                    now,
+                ),
+            )
+            conn.executemany(
+                """
+                INSERT INTO torrent_files (torrent_id, file_index, file_path, file_name, size)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                rows_to_insert,
+            )
+            conn.commit()
+
+    await asyncio.to_thread(_save_online_platform_sqlite)
 
     return {
         "id": torrent_id,

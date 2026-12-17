@@ -319,12 +319,34 @@ async def sync_single_platform_from_minerva(request: Request, platform_id: int):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="尚未設定雲端清單網址",
         )
-    return cloud_handler.start_sync_single_platform_job(platform_id)
+    try:
+        return cloud_handler.start_sync_single_platform_job(platform_id)
+    except Exception as exc:
+        return {
+            "platform_id": platform_id,
+            "display_name": str(platform_id),
+            "added": 0,
+            "bios_added": 0,
+            "total_catalog": 0,
+            "status": "error",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
 
 
 @protected_route(router.get, "/library/sync-platform/{platform_id}/status", [Scope.PLATFORMS_READ])
 async def get_sync_single_platform_status_from_minerva(request: Request, platform_id: int):
-    return cloud_handler.get_sync_single_platform_status(platform_id)
+    try:
+        return cloud_handler.get_sync_single_platform_status(platform_id)
+    except Exception as exc:
+        return {
+            "platform_id": platform_id,
+            "display_name": str(platform_id),
+            "added": 0,
+            "bios_added": 0,
+            "total_catalog": 0,
+            "status": "error",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
 
 
 @protected_route(router.post, "/library/sync-all", [Scope.PLATFORMS_WRITE])
