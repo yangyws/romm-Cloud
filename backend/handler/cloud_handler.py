@@ -188,9 +188,19 @@ def _db_path() -> Path:
     return _minerva_base() / "index.db"
 
 
+_SCHEMA_READY_PATH: str | None = None
+
+
 def _get_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(_db_path(), timeout=30.0)
+    global _SCHEMA_READY_PATH
+    db_file = _db_path()
+    conn = sqlite3.connect(db_file, timeout=60.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 60000")
+    if _SCHEMA_READY_PATH == db_file and os.path.exists(db_file):
+        return conn
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS torrents (
@@ -300,6 +310,8 @@ def _get_conn() -> sqlite3.Connection:
         )
         """
     )
+    conn.commit()
+    _SCHEMA_READY_PATH = db_file
     return conn
 
 
@@ -1098,68 +1110,73 @@ async def sync_single_platform(platform_id: int) -> dict[str, Any]:
     """Sync cloud ROMs/BIOS for a single platform and return explicit per-platform status."""
     from handler.database import db_platform_handler
 
-    plat = db_platform_handler.get_platform(platform_id)
-    display_name = (plat.custom_name or plat.name) if plat else str(platform_id)
     base: dict[str, Any] = {
         "platform_id": platform_id,
-        "fs_slug": plat.fs_slug if plat else "",
-        "slug": plat.slug if plat else "",
-        "display_name": display_name,
+        "fs_slug": "",
+        "slug": "",
+        "display_name": str(platform_id),
         "added": 0,
         "bios_added": 0,
         "total_catalog": 0,
         "status": "no_match",
         "error": None,
     }
-    if not is_cloud_enabled():
-        base["status"] = "error"
-        base["error"] = "尚未設定雲端清單網址"
-        return base
-
     try:
+        plat = db_platform_handler.get_platform(platform_id)
+        display_name = (plat.custom_name or plat.name) if plat else str(platform_id)
+        base["fs_slug"] = plat.fs_slug if plat else ""
+        base["slug"] = plat.slug if plat else ""
+        base["display_name"] = display_name
+        if not is_cloud_enabled():
+            base["status"] = "error"
+            base["error"] = "尚未設定雲端清單網址"
+            return base
+
         catalog = await fetch_online_catalog(force_refresh=False)
+        by_path, by_norm_name = _build_catalog_indexes(catalog)
+        paths = _resolve_platform_cloud_paths(platform_id, plat, catalog, by_norm_name)
+        if not paths:
+            return base
+
+        total_added = 0
+        total_bios = 0
+        total_catalog = 0
+        last_error: str | None = None
+        succeeded = False
+        for p in paths:
+            item = by_path.get(p)
+            name = str(item.get("name") or "") if item else ""
+            try:
+                res = await sync_catalog_to_library(
+                    platform_id=platform_id,
+                    path=p,
+                    name=name,
+                )
+                succeeded = True
+                total_added += int(res.get("added") or 0)
+                total_bios += int(res.get("bios_added") or 0)
+                total_catalog += int(res.get("total_catalog") or 0)
+            except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+                log.warning(
+                    f"Minerva: cloud sync failed for platform {platform_id} ({p}): {exc}"
+                )
+
+        base["added"] = total_added
+        base["bios_added"] = total_bios
+        base["total_catalog"] = total_catalog
+        if succeeded:
+            base["status"] = "ok"
+            base["error"] = last_error
+        else:
+            base["status"] = "error"
+            base["error"] = last_error or "同步失敗"
+        return base
     except Exception as exc:
+        log.warning(f"Minerva: sync_single_platform({platform_id}) failed: {exc}")
         base["status"] = "error"
-        base["error"] = f"讀取雲端目錄失敗：{exc}"
+        base["error"] = f"{type(exc).__name__}: {exc}"
         return base
-
-    by_path, by_norm_name = _build_catalog_indexes(catalog)
-    paths = _resolve_platform_cloud_paths(platform_id, plat, catalog, by_norm_name)
-    if not paths:
-        return base
-
-    total_added = 0
-    total_bios = 0
-    total_catalog = 0
-    last_error: str | None = None
-    succeeded = False
-    for p in paths:
-        item = by_path.get(p)
-        name = str(item.get("name") or "") if item else ""
-        try:
-            res = await sync_catalog_to_library(
-                platform_id=platform_id,
-                path=p,
-                name=name,
-            )
-            succeeded = True
-            total_added += int(res.get("added") or 0)
-            total_bios += int(res.get("bios_added") or 0)
-            total_catalog += int(res.get("total_catalog") or 0)
-        except Exception as exc:
-            last_error = str(exc)
-            log.warning(f"Minerva: cloud sync failed for platform {platform_id} ({p}): {exc}")
-
-    base["added"] = total_added
-    base["bios_added"] = total_bios
-    base["total_catalog"] = total_catalog
-    if succeeded:
-        base["status"] = "ok"
-        base["error"] = last_error
-    else:
-        base["status"] = "error"
-        base["error"] = last_error or "同步失敗"
-    return base
 
 
 async def sync_cloud_for_platforms(
