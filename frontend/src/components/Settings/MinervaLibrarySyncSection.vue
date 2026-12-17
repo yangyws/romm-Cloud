@@ -319,6 +319,9 @@ async function handleSyncAllCloud() {
 }
 
 onMounted(() => {
+  if (platformsStore.allPlatforms.length > 0) {
+    mergePlatformsIntoRows(platformsStore.allPlatforms);
+  }
   void loadCloudConfig().catch(() => {
     snackbar.error("載入雲端清單設定失敗");
   });
