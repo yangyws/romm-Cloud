@@ -116,8 +116,9 @@ async function handleSyncAllCloud() {
   syncingAllCloud.value = true;
   currentSyncPlatform.value = "載入平台清單中...";
   try {
-    await platformsStore.fetchPlatforms({ force: true });
-    const platforms = [...platformsStore.platforms].sort((a, b) =>
+    const fetched = await platformsStore.fetchPlatforms({ force: true });
+    const source = fetched?.length ? fetched : platformsStore.allPlatforms;
+    const platforms = [...source].sort((a, b) =>
       (a.display_name || a.name || a.slug).localeCompare(
         b.display_name || b.name || b.slug,
       ),
@@ -157,8 +158,10 @@ async function handleSyncAllCloud() {
       `已同步 ${syncResults.value.length} 個平台（共 ${totalSyncCatalog.value.toLocaleString()} 筆，新增 ${totalSyncAdded.value.toLocaleString()} 筆，無對應 ${noMatchSyncCount.value} 個）`,
     );
   } catch (err: unknown) {
-    const e = err as { response?: { data?: { detail?: string } } };
-    snackbar.error(e?.response?.data?.detail || "同步全平台雲端清單失敗");
+    const e = err as { response?: { data?: { detail?: string } }; message?: string };
+    snackbar.error(
+      e?.response?.data?.detail || e?.message || "同步全平台雲端清單失敗",
+    );
   } finally {
     syncingAllCloud.value = false;
     currentSyncPlatform.value = "";
@@ -227,8 +230,10 @@ onMounted(() => {
       </RButton>
       <RButton
         v-if="cloudEnabled"
-        variant="primary"
+        variant="flat"
+        color="primary"
         size="sm"
+        :loading="syncingAllCloud"
         :disabled="syncingAllCloud"
         @click="handleSyncAllCloud"
       >
