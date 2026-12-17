@@ -37,6 +37,7 @@ const archiveUrl = ref("");
 const syncResults = ref<CloudSyncPlatformSummary[]>([]);
 const currentSyncPlatform = ref("");
 const hasRunSync = ref(false);
+const stopSyncRequested = ref(false);
 
 const runningPlatformsText = computed(() =>
   syncResults.value
@@ -207,6 +208,10 @@ async function saveCloudConfig() {
   }
 }
 
+function handleStopSync() {
+  stopSyncRequested.value = true;
+}
+
 async function handleSyncAllCloud() {
   if (selectedSyncCount.value === 0) {
     snackbar.error("請至少勾選一個平台");
@@ -214,6 +219,7 @@ async function handleSyncAllCloud() {
   }
   syncingAllCloud.value = true;
   hasRunSync.value = true;
+  stopSyncRequested.value = false;
   currentSyncPlatform.value = "準備同步...";
   try {
     if (syncResults.value.length === 0) {
@@ -228,7 +234,7 @@ async function handleSyncAllCloud() {
     const CONCURRENCY = 4;
     let nextIndex = 0;
     const worker = async () => {
-      while (nextIndex < queue.length) {
+      while (nextIndex < queue.length && !stopSyncRequested.value) {
         const idx = nextIndex++;
         const row = queue[idx];
         if (!row) break;
@@ -257,9 +263,15 @@ async function handleSyncAllCloud() {
 
     currentSyncPlatform.value = "";
     await loadPlatformChecklist();
-    snackbar.success(
-      `已同步 ${queue.length} 個勾選平台（目前累計 ${totalSyncCatalog.value.toLocaleString()} 筆，新增 ${totalSyncAdded.value.toLocaleString()} 筆）`,
-    );
+    if (stopSyncRequested.value) {
+      snackbar.success(
+        "已暫停同步（可點擊「只選未完成 / 失敗」接續同步剩餘平台）",
+      );
+    } else {
+      snackbar.success(
+        `已同步 ${queue.length} 個勾選平台（目前累計 ${totalSyncCatalog.value.toLocaleString()} 筆，新增 ${totalSyncAdded.value.toLocaleString()} 筆）`,
+      );
+    }
   } catch (err: unknown) {
     const e = err as { response?: { data?: { detail?: string } }; message?: string };
     snackbar.error(
@@ -267,6 +279,7 @@ async function handleSyncAllCloud() {
     );
   } finally {
     syncingAllCloud.value = false;
+    stopSyncRequested.value = false;
     currentSyncPlatform.value = "";
   }
 }
@@ -347,6 +360,17 @@ onMounted(() => {
             ? "同步雲端清單中..."
             : `同步已勾選平台（${selectedSyncCount}）`
         }}
+      </RButton>
+      <RButton
+        v-if="cloudEnabled && syncingAllCloud"
+        variant="tonal"
+        color="error"
+        size="sm"
+        :disabled="stopSyncRequested"
+        @click="handleStopSync"
+      >
+        <RIcon name="mdi-pause-circle-outline" />
+        {{ stopSyncRequested ? "正在暫停（等待進行中完成）..." : "暫停同步" }}
       </RButton>
     </div>
 
