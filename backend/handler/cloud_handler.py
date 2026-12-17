@@ -1308,6 +1308,14 @@ def list_sync_jobs() -> list[dict[str, Any]]:
     return out
 
 
+def clear_sync_jobs() -> int:
+    """Clear persisted sync job status history without touching library ROMs."""
+    with _get_conn() as conn:
+        cur = conn.execute("DELETE FROM sync_jobs")
+        conn.commit()
+        return int(cur.rowcount or 0)
+
+
 async def sync_cloud_for_platforms(
     platform_ids: list[int],
     on_platform_synced: Any = None,

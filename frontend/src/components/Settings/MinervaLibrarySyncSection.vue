@@ -179,6 +179,23 @@ function selectUnfinishedPlatforms() {
   }
 }
 
+async function clearCompletedSyncStatus() {
+  try {
+    await api.delete("/minerva/library/sync-jobs");
+  } catch {
+    // non-fatal
+  }
+  for (const r of syncResults.value) {
+    r.status = "idle";
+    r.added = 0;
+    r.bios_added = 0;
+    r.total_catalog = 0;
+    r.error = null;
+  }
+  hasRunSync.value = false;
+  snackbar.success("已清除同步狀態紀錄，全部恢復為「待同步」");
+}
+
 async function handleInitEmptyPlatforms() {
   initializingPlatforms.value = true;
   try {
@@ -515,6 +532,14 @@ onMounted(() => {
               @click="selectUnfinishedPlatforms"
             >
               只選未完成 / 失敗
+            </RButton>
+            <RButton
+              variant="tonal"
+              size="sm"
+              :disabled="syncingAllCloud"
+              @click="clearCompletedSyncStatus"
+            >
+              清除狀態（恢復待同步）
             </RButton>
           </div>
         </div>
