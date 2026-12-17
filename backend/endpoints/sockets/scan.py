@@ -1423,13 +1423,26 @@ async def scan_platforms(
 
         total_platforms = len(platforms_to_scan)
         total_roms = 0
-        for platform_slug in platforms_to_scan:
-            try:
-                total_roms += await fs_rom_handler.count_roms(
-                    Platform(fs_slug=platform_slug)
-                )
-            except RomsNotFoundException as e:
-                log.error(e)
+        if scan_scope == "cloud":
+            from handler import cloud_handler
+
+            include_covered = scan_type == ScanType.COMPLETE
+            for platform_slug in platforms_to_scan:
+                plat = db_platforms_by_slug.get(platform_slug)
+                if plat:
+                    total_roms += len(
+                        cloud_handler.get_cloud_roms_for_scan(
+                            plat.id, include_covered=include_covered
+                        )
+                    )
+        else:
+            for platform_slug in platforms_to_scan:
+                try:
+                    total_roms += await fs_rom_handler.count_roms(
+                        Platform(fs_slug=platform_slug)
+                    )
+                except RomsNotFoundException as e:
+                    log.error(e)
 
     await scan_stats.update(
         audience=audience,
@@ -1537,10 +1550,11 @@ async def scan_platforms(
             ]
 
             async def _on_cloud_platform(summary: dict[str, Any]) -> None:
+                total_cat = int(summary.get("total_catalog") or 0)
                 await scan_stats.increment(
                     audience=audience,
-                    total_roms=int(summary.get("total_catalog") or 0),
-                    scanned_roms=int(summary.get("total_catalog") or 0),
+                    total_roms=total_cat,
+                    scanned_roms=0 if scan_scope == "cloud" else total_cat,
                     new_roms=int(summary.get("added") or 0),
                     scanned_firmware=int(summary.get("bios_added") or 0),
                     new_firmware=int(summary.get("bios_added") or 0),
@@ -1569,9 +1583,6 @@ async def scan_platforms(
                     )
                     if not cloud_roms:
                         continue
-                    await scan_stats.increment(
-                        audience=audience, total_roms=len(cloud_roms)
-                    )
                     scan_stats = await _scan_selected_roms(
                         platform=plat,
                         roms=cloud_roms,

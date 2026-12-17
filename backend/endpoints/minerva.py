@@ -312,6 +312,24 @@ async def sync_library_from_minerva(
         ) from exc
 
 
+@protected_route(router.post, "/library/sync-all", [Scope.PLATFORMS_WRITE])
+async def sync_all_library_from_minerva(request: Request):
+    from handler.database import db_platform_handler
+
+    if not cloud_handler.is_cloud_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="尚未設定雲端清單網址",
+        )
+    platforms = db_platform_handler.get_platforms()
+    results = await cloud_handler.sync_cloud_for_platforms([p.id for p in platforms])
+    return {
+        "platforms": results,
+        "total_added": sum(int(r.get("added") or 0) for r in results),
+        "total_catalog": sum(int(r.get("total_catalog") or 0) for r in results),
+    }
+
+
 @protected_route(router.get, "/library/{platform_id}/synced", [Scope.PLATFORMS_READ])
 async def get_synced_library_paths(request: Request, platform_id: int):
     return {"paths": cloud_handler.get_synced_paths(platform_id)}

@@ -9,10 +9,20 @@ import storePlatforms from "@/stores/platforms";
 const snackbar = useSnackbar();
 const platformsStore = storePlatforms();
 
+interface CloudSyncPlatformSummary {
+  platform_id: number;
+  display_name: string;
+  added: number;
+  bios_added: number;
+  total_catalog: number;
+}
+
 const initializingPlatforms = ref(false);
+const syncingAllCloud = ref(false);
 const savingCloudConfig = ref(false);
 const cloudEnabled = ref(false);
 const archiveUrl = ref("");
+const syncResults = ref<CloudSyncPlatformSummary[]>([]);
 
 async function handleInitEmptyPlatforms() {
   initializingPlatforms.value = true;
@@ -66,6 +76,27 @@ async function saveCloudConfig() {
     snackbar.error(e?.response?.data?.detail || "儲存雲端清單設定失敗");
   } finally {
     savingCloudConfig.value = false;
+  }
+}
+
+async function handleSyncAllCloud() {
+  syncingAllCloud.value = true;
+  try {
+    const { data } = await api.post<{
+      platforms: CloudSyncPlatformSummary[];
+      total_added: number;
+      total_catalog: number;
+    }>("/minerva/library/sync-all");
+    syncResults.value = data.platforms ?? [];
+    await platformsStore.fetchPlatforms({ force: true });
+    snackbar.success(
+      `已同步 ${syncResults.value.length} 個平台雲端清單（共 ${data.total_catalog.toLocaleString()} 筆，本次新增 ${data.total_added.toLocaleString()} 筆）`,
+    );
+  } catch (err: unknown) {
+    const e = err as { response?: { data?: { detail?: string } } };
+    snackbar.error(e?.response?.data?.detail || "同步全平台雲端清單失敗");
+  } finally {
+    syncingAllCloud.value = false;
   }
 }
 
@@ -129,6 +160,31 @@ onMounted(() => {
         <RIcon name="mdi-folder-plus-outline" />
         {{ initializingPlatforms ? "建立中..." : "一鍵建立所有空白資料夾平台" }}
       </RButton>
+      <RButton
+        v-if="cloudEnabled"
+        variant="primary"
+        size="sm"
+        :disabled="syncingAllCloud"
+        @click="handleSyncAllCloud"
+      >
+        <RIcon name="mdi-cloud-sync-outline" />
+        {{ syncingAllCloud ? "同步雲端清單中..." : "一鍵抓回全平台雲端數量" }}
+      </RButton>
+    </div>
+
+    <div v-if="syncResults.length > 0" class="r-minerva-sync__form">
+      <div class="r-minerva-sync__field">
+        <label>各平台雲端清單統計</label>
+        <div class="r-minerva-sync__chips">
+          <span
+            v-for="r in syncResults"
+            :key="r.platform_id"
+            class="r-minerva-sync__chip r-minerva-sync__chip--active"
+          >
+            {{ r.display_name }}：{{ r.total_catalog.toLocaleString() }}（+{{ r.added.toLocaleString() }}）
+          </span>
+        </div>
+      </div>
     </div>
   </section>
 </template>
