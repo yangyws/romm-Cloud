@@ -1288,6 +1288,26 @@ def get_sync_single_platform_status(platform_id: int) -> dict[str, Any]:
     return dict(row)
 
 
+def list_sync_jobs() -> list[dict[str, Any]]:
+    """Return persisted per-platform sync job statuses from SQLite."""
+    now = int(time.time())
+    with _get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT platform_id, display_name, status, added, bios_added, total_catalog, error, updated_at
+            FROM sync_jobs
+            """
+        ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        # If a previous container/worker died mid-job (>15 min stale), reset to idle
+        if item.get("status") == "running" and (now - int(item.get("updated_at") or 0)) > 900:
+            item["status"] = "idle"
+        out.append(item)
+    return out
+
+
 async def sync_cloud_for_platforms(
     platform_ids: list[int],
     on_platform_synced: Any = None,

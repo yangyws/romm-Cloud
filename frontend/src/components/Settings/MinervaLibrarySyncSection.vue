@@ -126,10 +126,39 @@ function mergePlatformsIntoRows(
   });
 }
 
+async function loadSyncJobsHistory() {
+  try {
+    const { data } = await api.get<{ jobs: CloudSyncPlatformSummary[] }>(
+      "/minerva/library/sync-jobs",
+    );
+    const byId = new Map((data.jobs ?? []).map((j) => [j.platform_id, j]));
+    for (const r of syncResults.value) {
+      const saved = byId.get(r.platform_id);
+      if (!saved) continue;
+      if (
+        r.status === "idle" &&
+        (saved.status === "ok" ||
+          saved.status === "no_match" ||
+          saved.status === "error" ||
+          saved.status === "running")
+      ) {
+        r.status = saved.status;
+        r.added = saved.added ?? 0;
+        r.bios_added = saved.bios_added ?? 0;
+        r.total_catalog = saved.total_catalog ?? 0;
+        r.error = saved.error ?? null;
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
 async function loadPlatformChecklist() {
   const fetched = await platformsStore.fetchPlatforms({ force: true });
   const source = fetched?.length ? fetched : platformsStore.allPlatforms;
   mergePlatformsIntoRows(source);
+  await loadSyncJobsHistory();
 }
 
 function selectAllPlatforms() {
@@ -321,6 +350,7 @@ async function handleSyncAllCloud() {
 onMounted(() => {
   if (platformsStore.allPlatforms.length > 0) {
     mergePlatformsIntoRows(platformsStore.allPlatforms);
+    void loadSyncJobsHistory();
   }
   void loadCloudConfig().catch(() => {
     snackbar.error("載入雲端清單設定失敗");

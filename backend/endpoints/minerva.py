@@ -351,6 +351,14 @@ async def get_sync_single_platform_status_from_minerva(request: Request, platfor
         }
 
 
+@protected_route(router.get, "/library/sync-jobs", [Scope.PLATFORMS_READ])
+async def list_sync_jobs_from_minerva(request: Request):
+    try:
+        return {"jobs": cloud_handler.list_sync_jobs()}
+    except Exception:
+        return {"jobs": []}
+
+
 @protected_route(router.post, "/library/sync-all", [Scope.PLATFORMS_WRITE])
 async def sync_all_library_from_minerva(request: Request):
     from handler.database import db_platform_handler
