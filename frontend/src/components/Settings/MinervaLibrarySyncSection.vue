@@ -9,11 +9,19 @@ import storePlatforms from "@/stores/platforms";
 const snackbar = useSnackbar();
 const platformsStore = storePlatforms();
 
-type PlatformSyncStatus = "pending" | "running" | "ok" | "no_match" | "error";
+type PlatformSyncStatus =
+  | "idle"
+  | "pending"
+  | "running"
+  | "ok"
+  | "no_match"
+  | "error";
 
 interface CloudSyncPlatformSummary {
   platform_id: number;
   display_name: string;
+  rom_count: number;
+  selected: boolean;
   added: number;
   bios_added: number;
   total_catalog: number;
@@ -28,6 +36,31 @@ const cloudEnabled = ref(false);
 const archiveUrl = ref("");
 const syncResults = ref<CloudSyncPlatformSummary[]>([]);
 const currentSyncPlatform = ref("");
+const hasRunSync = ref(false);
+
+const runningPlatformsText = computed(() =>
+  syncResults.value
+    .filter((r) => r.status === "running")
+    .map((r) => r.display_name)
+    .join("、"),
+);
+
+const selectedRows = computed(() =>
+  syncResults.value.filter((r) => r.selected),
+);
+
+const selectedSyncCount = computed(() => selectedRows.value.length);
+
+const targetSyncRows = computed(() =>
+  syncResults.value.filter(
+    (r) =>
+      r.status === "pending" ||
+      r.status === "running" ||
+      r.status === "ok" ||
+      r.status === "no_match" ||
+      r.status === "error",
+  ),
+);
 
 const completedSyncCount = computed(
   () =>
@@ -36,9 +69,19 @@ const completedSyncCount = computed(
     ).length,
 );
 
+const activeBatchTotal = computed(() => {
+  const active = syncResults.value.filter(
+    (r) => r.selected || r.status !== "idle",
+  ).length;
+  return active || syncResults.value.length;
+});
+
 const syncProgressPercent = computed(() => {
-  if (syncResults.value.length === 0) return 0;
-  return Math.round((completedSyncCount.value / syncResults.value.length) * 100);
+  if (activeBatchTotal.value === 0) return 0;
+  return Math.min(
+    100,
+    Math.round((completedSyncCount.value / activeBatchTotal.value) * 100),
+  );
 });
 
 const totalSyncCatalog = computed(() =>
@@ -57,6 +100,58 @@ const errorSyncCount = computed(
   () => syncResults.value.filter((r) => r.status === "error").length,
 );
 
+function mergePlatformsIntoRows(
+  platforms: { id: number; display_name?: string; name: string; slug: string; rom_count: number }[],
+) {
+  const prevById = new Map(syncResults.value.map((r) => [r.platform_id, r]));
+  const sorted = [...platforms].sort((a, b) =>
+    (a.display_name || a.name || a.slug).localeCompare(
+      b.display_name || b.name || b.slug,
+    ),
+  );
+  syncResults.value = sorted.map((p) => {
+    const prev = prevById.get(p.id);
+    return {
+      platform_id: p.id,
+      display_name: p.display_name || p.name || p.slug,
+      rom_count: p.rom_count ?? 0,
+      selected: prev ? prev.selected : true,
+      added: prev ? prev.added : 0,
+      bios_added: prev ? prev.bios_added : 0,
+      total_catalog: prev ? prev.total_catalog : 0,
+      status: prev ? prev.status : "idle",
+      error: prev ? prev.error : null,
+    };
+  });
+}
+
+async function loadPlatformChecklist() {
+  const fetched = await platformsStore.fetchPlatforms({ force: true });
+  const source = fetched?.length ? fetched : platformsStore.allPlatforms;
+  mergePlatformsIntoRows(source);
+}
+
+function selectAllPlatforms() {
+  for (const r of syncResults.value) {
+    r.selected = true;
+  }
+}
+
+function clearAllPlatforms() {
+  for (const r of syncResults.value) {
+    r.selected = false;
+  }
+}
+
+function selectUnfinishedPlatforms() {
+  for (const r of syncResults.value) {
+    r.selected =
+      r.status === "error" ||
+      r.status === "pending" ||
+      (r.status === "idle" && r.rom_count === 0);
+  }
+}
+
 async function handleInitEmptyPlatforms() {
   initializingPlatforms.value = true;
   try {
@@ -64,7 +159,7 @@ async function handleInitEmptyPlatforms() {
       "/minerva/platforms/init-empty",
     );
     platformsStore.setShowEmptyPlatforms(true);
-    await platformsStore.fetchPlatforms({ force: true });
+    await loadPlatformChecklist();
     snackbar.success(
       data.created.length > 0
         ? `已建立 ${data.created.length} 個新平台（${data.created.join(", ")}）並顯示於側邊欄`
@@ -113,56 +208,62 @@ async function saveCloudConfig() {
 }
 
 async function handleSyncAllCloud() {
+  if (selectedSyncCount.value === 0) {
+    snackbar.error("請至少勾選一個平台");
+    return;
+  }
   syncingAllCloud.value = true;
-  currentSyncPlatform.value = "載入平台清單中...";
+  hasRunSync.value = true;
+  currentSyncPlatform.value = "準備同步...";
   try {
-    const fetched = await platformsStore.fetchPlatforms({ force: true });
-    const source = fetched?.length ? fetched : platformsStore.allPlatforms;
-    const platforms = [...source].sort((a, b) =>
-      (a.display_name || a.name || a.slug).localeCompare(
-        b.display_name || b.name || b.slug,
-      ),
-    );
-    syncResults.value = platforms.map((p) => ({
-      platform_id: p.id,
-      display_name: p.display_name || p.name || p.slug,
-      added: 0,
-      bios_added: 0,
-      total_catalog: 0,
-      status: "pending",
-      error: null,
-    }));
-
-    for (const row of syncResults.value) {
-      row.status = "running";
-      currentSyncPlatform.value = row.display_name;
-      try {
-        const { data } = await api.post<CloudSyncPlatformSummary>(
-          `/minerva/library/sync-platform/${row.platform_id}`,
-          undefined,
-          { timeout: 0 },
-        );
-        row.added = data.added ?? 0;
-        row.bios_added = data.bios_added ?? 0;
-        row.total_catalog = data.total_catalog ?? 0;
-        row.status = data.status || "ok";
-        row.error = data.error ?? null;
-      } catch (err: unknown) {
-        const e = err as { response?: { data?: { detail?: string } }; message?: string };
-        row.status = "error";
-        row.error = e?.response?.data?.detail || e?.message || "請求失敗";
-      }
+    if (syncResults.value.length === 0) {
+      await loadPlatformChecklist();
+    }
+    const queue = syncResults.value.filter((r) => r.selected);
+    for (const row of queue) {
+      row.status = "pending";
+      row.error = null;
     }
 
+    const CONCURRENCY = 4;
+    let nextIndex = 0;
+    const worker = async () => {
+      while (nextIndex < queue.length) {
+        const idx = nextIndex++;
+        const row = queue[idx];
+        if (!row) break;
+        row.status = "running";
+        try {
+          const { data } = await api.post<CloudSyncPlatformSummary>(
+            `/minerva/library/sync-platform/${row.platform_id}`,
+            undefined,
+            { timeout: 0 },
+          );
+          row.added = data.added ?? 0;
+          row.bios_added = data.bios_added ?? 0;
+          row.total_catalog = data.total_catalog ?? 0;
+          row.status = data.status || "ok";
+          row.error = data.error ?? null;
+        } catch (err: unknown) {
+          const e = err as { response?: { data?: { detail?: string } }; message?: string };
+          row.status = "error";
+          row.error = e?.response?.data?.detail || e?.message || "請求失敗";
+        }
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(CONCURRENCY, queue.length) }, () => worker()),
+    );
+
     currentSyncPlatform.value = "";
-    await platformsStore.fetchPlatforms({ force: true });
+    await loadPlatformChecklist();
     snackbar.success(
-      `已同步 ${syncResults.value.length} 個平台（共 ${totalSyncCatalog.value.toLocaleString()} 筆，新增 ${totalSyncAdded.value.toLocaleString()} 筆，無對應 ${noMatchSyncCount.value} 個）`,
+      `已同步 ${queue.length} 個勾選平台（目前累計 ${totalSyncCatalog.value.toLocaleString()} 筆，新增 ${totalSyncAdded.value.toLocaleString()} 筆）`,
     );
   } catch (err: unknown) {
     const e = err as { response?: { data?: { detail?: string } }; message?: string };
     snackbar.error(
-      e?.response?.data?.detail || e?.message || "同步全平台雲端清單失敗",
+      e?.response?.data?.detail || e?.message || "同步雲端清單失敗",
     );
   } finally {
     syncingAllCloud.value = false;
@@ -174,6 +275,7 @@ onMounted(() => {
   void loadCloudConfig().catch(() => {
     snackbar.error("載入雲端清單設定失敗");
   });
+  void loadPlatformChecklist().catch(() => {});
 });
 </script>
 
@@ -236,26 +338,30 @@ onMounted(() => {
         color="primary"
         size="sm"
         :loading="syncingAllCloud"
-        :disabled="syncingAllCloud"
+        :disabled="syncingAllCloud || selectedSyncCount === 0"
         @click="handleSyncAllCloud"
       >
         <RIcon name="mdi-cloud-sync-outline" />
-        {{ syncingAllCloud ? "同步雲端清單中..." : "一鍵抓回全平台雲端數量" }}
+        {{
+          syncingAllCloud
+            ? "同步雲端清單中..."
+            : `同步已勾選平台（${selectedSyncCount}）`
+        }}
       </RButton>
     </div>
 
-    <div v-if="syncResults.length > 0" class="r-minerva-sync__form">
-      <div class="r-minerva-sync__progress">
+    <div v-if="cloudEnabled && syncResults.length > 0" class="r-minerva-sync__form">
+      <div v-if="hasRunSync || targetSyncRows.length > 0" class="r-minerva-sync__progress">
         <div class="r-minerva-sync__progress-head">
           <span>
             {{
               syncingAllCloud
-                ? `正在同步：${currentSyncPlatform || "..."}`
-                : "全平台雲端清單同步完成"
+                ? `正在同步（4 並行）：${runningPlatformsText || currentSyncPlatform || "..."}`
+                : "雲端清單同步進度"
             }}
           </span>
           <span>
-            {{ completedSyncCount }} / {{ syncResults.length }}（{{ syncProgressPercent }}%）
+            {{ completedSyncCount }} / {{ activeBatchTotal }}（{{ syncProgressPercent }}%）
           </span>
         </div>
         <div class="r-minerva-sync__progress-track">
@@ -276,17 +382,59 @@ onMounted(() => {
       </div>
 
       <div class="r-minerva-sync__field">
-        <label>各平台執行狀況</label>
+        <div class="r-minerva-sync__checklist-head">
+          <label>
+            平台勾選清單與執行狀況（已勾選 {{ selectedSyncCount }} /
+            {{ syncResults.length }}）
+          </label>
+          <div class="r-minerva-sync__checklist-actions">
+            <RButton
+              variant="tonal"
+              size="sm"
+              :disabled="syncingAllCloud"
+              @click="selectAllPlatforms"
+            >
+              全選
+            </RButton>
+            <RButton
+              variant="tonal"
+              size="sm"
+              :disabled="syncingAllCloud"
+              @click="clearAllPlatforms"
+            >
+              取消全選
+            </RButton>
+            <RButton
+              variant="tonal"
+              size="sm"
+              :disabled="syncingAllCloud"
+              @click="selectUnfinishedPlatforms"
+            >
+              只選未完成 / 失敗
+            </RButton>
+          </div>
+        </div>
         <div class="r-minerva-sync__status-list">
-          <div
+          <label
             v-for="r in syncResults"
             :key="r.platform_id"
             class="r-minerva-sync__status-row"
             :class="`r-minerva-sync__status-row--${r.status}`"
           >
-            <span class="r-minerva-sync__status-name">{{ r.display_name }}</span>
+            <span class="r-minerva-sync__status-left">
+              <input
+                v-model="r.selected"
+                type="checkbox"
+                :disabled="syncingAllCloud"
+              />
+              <span class="r-minerva-sync__status-name">{{ r.display_name }}</span>
+              <span class="r-minerva-sync__status-count">
+                （現有 {{ r.rom_count.toLocaleString() }}）
+              </span>
+            </span>
             <span class="r-minerva-sync__status-detail">
-              <template v-if="r.status === 'pending'">等待中</template>
+              <template v-if="r.status === 'idle'">待同步</template>
+              <template v-else-if="r.status === 'pending'">等待中</template>
               <template v-else-if="r.status === 'running'">同步中...</template>
               <template v-else-if="r.status === 'ok'">
                 完成：共 {{ r.total_catalog.toLocaleString() }} 筆（+{{
@@ -299,7 +447,7 @@ onMounted(() => {
               <template v-else-if="r.status === 'no_match'">無對應雲端清單</template>
               <template v-else>失敗：{{ r.error || "未知錯誤" }}</template>
             </span>
-          </div>
+          </label>
         </div>
       </div>
     </div>
@@ -519,8 +667,34 @@ onMounted(() => {
   padding: 0.45rem 0.7rem;
   border-radius: 8px;
   font-size: 0.84rem;
+  cursor: pointer;
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(255, 255, 255, 0.02);
+}
+
+.r-minerva-sync__checklist-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.r-minerva-sync__checklist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.r-minerva-sync__status-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.r-minerva-sync__status-count {
+  font-size: 0.78rem;
+  opacity: 0.65;
 }
 
 .r-minerva-sync__status-row--running {
