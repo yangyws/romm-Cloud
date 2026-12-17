@@ -1925,90 +1925,94 @@ async def sync_catalog_to_library(
     fw_rel_path = fs_firmware_handler.get_firmware_fs_structure(
         platform.fs_slug, platform.slug
     )
-    added = 0
-    bios_added = 0
-    skipped = 0
+    def _persist_catalog_sync() -> tuple[int, int, int]:
+        added_count = 0
+        bios_count = 0
+        skipped_count = 0
+        with sync_session.begin() as session:
+            existing_rows = session.scalars(
+                select(Rom.fs_name).where(Rom.platform_id == platform.id)
+            ).all()
+            existing_names = set(existing_rows)
 
-    with sync_session.begin() as session:
-        existing_rows = session.scalars(
-            select(Rom.fs_name).where(Rom.platform_id == platform.id)
-        ).all()
-        existing_names = set(existing_rows)
+            existing_fw_rows = session.scalars(
+                select(Firmware.file_name).where(Firmware.platform_id == platform.id)
+            ).all()
+            existing_fw_names = set(existing_fw_rows)
 
-        existing_fw_rows = session.scalars(
-            select(Firmware.file_name).where(Firmware.platform_id == platform.id)
-        ).all()
-        existing_fw_names = set(existing_fw_rows)
-
-        batch: list[Rom] = []
-        fw_batch: list[Firmware] = []
-        for item in items:
-            fname = item["file_name"]
-            if _is_cloud_bios_item(item, platform.slug, platform.fs_slug):
-                skipped += 1
-                if fname not in existing_fw_names:
-                    existing_fw_names.add(fname)
-                    fw_batch.append(
-                        Firmware(
-                            platform_id=platform.id,
-                            file_name=fname,
-                            file_path=fw_rel_path,
-                            file_size_bytes=int(item["size"]),
-                            crc_hash="",
-                            md5_hash="",
-                            sha1_hash="",
-                            missing_from_fs=True,
+            batch: list[Rom] = []
+            fw_batch: list[Firmware] = []
+            for item in items:
+                fname = item["file_name"]
+                if _is_cloud_bios_item(item, platform.slug, platform.fs_slug):
+                    skipped_count += 1
+                    if fname not in existing_fw_names:
+                        existing_fw_names.add(fname)
+                        fw_batch.append(
+                            Firmware(
+                                platform_id=platform.id,
+                                file_name=fname,
+                                file_path=fw_rel_path,
+                                file_size_bytes=int(item["size"]),
+                                crc_hash="",
+                                md5_hash="",
+                                sha1_hash="",
+                                missing_from_fs=True,
+                            )
                         )
-                    )
-                    bios_added += 1
-                continue
-            if fname in existing_names:
-                skipped += 1
-                continue
-            existing_names.add(fname)
+                        bios_count += 1
+                    continue
+                if fname in existing_names:
+                    skipped_count += 1
+                    continue
+                existing_names.add(fname)
 
-            rom = Rom(
-                platform_id=platform.id,
-                fs_name=fname,
-                fs_path=rel_fs_path,
-                fs_size_bytes=int(item["size"]),
-                missing_from_fs=True,
-                url_cover="",
-                regions=_extract_region_tags(fname),
-            )
-            if not rom.name:
-                rom.name = rom.fs_name_no_tags or rom.fs_name_no_ext or fname
-            batch.append(rom)
-            added += 1
+                rom = Rom(
+                    platform_id=platform.id,
+                    fs_name=fname,
+                    fs_path=rel_fs_path,
+                    fs_size_bytes=int(item["size"]),
+                    missing_from_fs=True,
+                    url_cover="",
+                    regions=_extract_region_tags(fname),
+                )
+                if not rom.name:
+                    rom.name = rom.fs_name_no_tags or rom.fs_name_no_ext or fname
+                batch.append(rom)
+                added_count += 1
 
-            if len(batch) >= 500:
+                if len(batch) >= 500:
+                    session.add_all(batch)
+                    session.flush()
+                    batch.clear()
+
+            if batch:
                 session.add_all(batch)
                 session.flush()
-                batch.clear()
+            if fw_batch:
+                session.add_all(fw_batch)
+                session.flush()
+            session.info[FILTER_VALUES_BUMP_KEY] = True
 
-        if batch:
-            session.add_all(batch)
-            session.flush()
-        if fw_batch:
-            session.add_all(fw_batch)
-            session.flush()
-        session.info[FILTER_VALUES_BUMP_KEY] = True
+            # Auto-group regional/revision variants of the same title in RomM's RomSiblingGroup
+            # Links scraped Rom.name, zh-TW aliases, and filename-without-tags so local + cloud ROMs merge cleanly.
+            _regroup_platform_roms_by_title(session, platform.id)
 
-        # Auto-group regional/revision variants of the same title in RomM's RomSiblingGroup
-        # Links scraped Rom.name, zh-TW aliases, and filename-without-tags so local + cloud ROMs merge cleanly.
-        _regroup_platform_roms_by_title(session, platform.id)
+        with _get_conn() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO synced_platform_paths (platform_id, path) VALUES (?, ?)",
+                (int(platform_id), path),
+            )
+            conn.commit()
+        return added_count, bios_count, skipped_count
 
-    with _get_conn() as conn:
-        conn.execute(
-            "INSERT OR IGNORE INTO synced_platform_paths (platform_id, path) VALUES (?, ?)",
-            (int(platform_id), path),
-        )
-        conn.commit()
+    added, bios_added, skipped = await asyncio.to_thread(_persist_catalog_sync)
 
     try:
         tw_map, cross_aliases = await _ensure_tw_mapping_cache(platform_id=platform.id)
         if tw_map or cross_aliases:
-            batch_rename_roms_zh(
+            await asyncio.to_thread(
+                batch_rename_roms_zh,
                 tw_map,
                 platform_id=platform.id,
                 aliases=cross_aliases,
@@ -2018,7 +2022,7 @@ async def sync_catalog_to_library(
         log.warning(f"Minerva: auto zh-TW alias sync skipped for platform {platform.id}: {exc}")
 
     try:
-        _share_existing_covers_for_platform(platform.id)
+        await asyncio.to_thread(_share_existing_covers_for_platform, platform.id)
     except Exception as exc:
         log.warning(f"Minerva: cover share skipped for platform {platform.id}: {exc}")
 
