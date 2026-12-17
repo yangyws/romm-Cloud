@@ -139,6 +139,8 @@ async function handleSyncAllCloud() {
       try {
         const { data } = await api.post<CloudSyncPlatformSummary>(
           `/minerva/library/sync-platform/${row.platform_id}`,
+          undefined,
+          { timeout: 0 },
         );
         row.added = data.added ?? 0;
         row.bios_added = data.bios_added ?? 0;
