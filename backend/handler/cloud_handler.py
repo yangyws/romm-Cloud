@@ -1099,7 +1099,7 @@ async def sync_single_platform(platform_id: int) -> dict[str, Any]:
     from handler.database import db_platform_handler
 
     plat = db_platform_handler.get_platform(platform_id)
-    display_name = (plat.display_name or plat.name) if plat else str(platform_id)
+    display_name = (plat.custom_name or plat.name) if plat else str(platform_id)
     base: dict[str, Any] = {
         "platform_id": platform_id,
         "fs_slug": plat.fs_slug if plat else "",
@@ -1200,7 +1200,7 @@ async def sync_cloud_for_platforms(
                     "platform_id": pid,
                     "fs_slug": plat.fs_slug if plat else "",
                     "slug": plat.slug if plat else "",
-                    "display_name": (plat.display_name or plat.name) if plat else str(pid),
+                    "display_name": (plat.custom_name or plat.name) if plat else str(pid),
                     "added": int(res.get("added") or 0),
                     "bios_added": int(res.get("bios_added") or 0),
                     "total_catalog": int(res.get("total_catalog") or 0),
