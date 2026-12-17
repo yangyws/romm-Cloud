@@ -146,10 +146,7 @@ function clearAllPlatforms() {
 
 function selectUnfinishedPlatforms() {
   for (const r of syncResults.value) {
-    r.selected =
-      r.status === "error" ||
-      r.status === "pending" ||
-      (r.status === "idle" && r.rom_count === 0);
+    r.selected = r.status !== "ok" && r.status !== "no_match";
   }
 }
 
@@ -292,6 +289,13 @@ async function handleSyncAllCloud() {
     );
 
     currentSyncPlatform.value = "";
+    if (stopSyncRequested.value) {
+      for (const row of queue) {
+        if (row.status === "pending") {
+          row.status = "idle";
+        }
+      }
+    }
     await loadPlatformChecklist();
     if (stopSyncRequested.value) {
       snackbar.success(
