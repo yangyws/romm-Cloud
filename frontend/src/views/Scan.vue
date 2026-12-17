@@ -39,7 +39,7 @@ import PlatformSelect from "@/components/shared/PlatformSelect.vue";
 import { useScanProviders } from "@/composables/useScanProviders";
 import { useScanTrigger } from "@/composables/useScanTrigger";
 import { useScanTypeOptions } from "@/composables/useScanTypeOptions";
-import { RAlert, RButton, RIcon, RProgressLinear, RTooltip } from "@/lib";
+import { RAlert, RButton, RIcon, RProgressLinear, RSelect, RTooltip } from "@/lib";
 import { ROUTES } from "@/plugins/router";
 import socket from "@/services/socket";
 import storePlatforms from "@/stores/platforms";
@@ -313,11 +313,10 @@ function stopScan() {
             <RSelect
               v-model="scanScope"
               :items="scanScopeOptions"
-              item-title="title"
-              item-value="value"
               label="掃描範圍（本地 / 雲端）"
               prepend-inner-icon="mdi-cloud-outline"
               hide-details
+              variant="outlined"
             />
           </div>
         </section>
