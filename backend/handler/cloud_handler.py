@@ -1000,6 +1000,168 @@ def regroup_and_share_covers_for_platforms(platform_ids: list[int]) -> None:
             log.warning(f"Minerva: regroup/share failed for platform {pid}: {exc}")
 
 
+_CATALOG_ALIASES: list[tuple[tuple[str, ...], str]] = [
+    (("gba", "game boy advance"), "Nintendo - Game Boy Advance"),
+    (("gbc", "game boy color"), "Nintendo - Game Boy Color"),
+    (("gb", "game boy"), "Nintendo - Game Boy"),
+    (("sfc", "snes", "super nintendo"), "Nintendo - Super Nintendo Entertainment System"),
+    (("fc", "nes", "famicom", "nintendo entertainment system"), "Nintendo - Nintendo Entertainment System"),
+    (("n64", "nintendo 64"), "Nintendo - Nintendo 64"),
+    (("3ds", "nintendo 3ds"), "Nintendo - Nintendo 3DS"),
+    (("nds", "nintendo ds"), "Nintendo - Nintendo DS"),
+    (("ngc", "gc", "gamecube", "nintendo gamecube"), "Nintendo - GameCube"),
+    (("wiiu", "wii u"), "Nintendo - Wii U"),
+    (("wii",), "Nintendo - Wii"),
+    (("psvita", "vita", "playstation vita"), "Sony - PlayStation Vita"),
+    (("psp", "playstation portable"), "Sony - PlayStation Portable"),
+    (("ps3", "playstation 3"), "Sony - PlayStation 3"),
+    (("ps2", "playstation 2"), "Sony - PlayStation 2"),
+    (("ps1", "psx", "playstation"), "Sony - PlayStation"),
+    (("md", "genesis", "mega drive", "megadrive"), "Sega - Mega Drive - Genesis"),
+    (("sms", "mastersystem", "master system"), "Sega - Master System - Mark III"),
+    (("gg", "game gear", "gamegear"), "Sega - Game Gear"),
+    (("saturn", "sega saturn"), "Sega - Saturn"),
+    (("dc", "dreamcast"), "Sega - Dreamcast"),
+    (("xbox360", "xbox 360"), "Microsoft - Xbox 360"),
+    (("xbox",), "Microsoft - Xbox"),
+    (("tg16", "pcengine", "turbografx"), "NEC - PC Engine - TurboGrafx 16"),
+    (("neo-geo-pocket-color", "ngpc", "pocket color"), "SNK - Neo Geo Pocket Color"),
+    (("neo-geo-pocket", "ngp", "neo geo pocket"), "SNK - Neo Geo Pocket"),
+    (("neogeoaes", "neogeo", "neo geo"), "SNK - Neo Geo"),
+    (("wonderswan-color", "wsc", "wonderswan color"), "Bandai - WonderSwan Color"),
+    (("wonderswan", "ws"), "Bandai - WonderSwan"),
+    (("lynx", "atari lynx"), "Atari - Atari Lynx (LNX)"),
+    (("arcade", "mame"), "ROMs (non-merged)"),
+    (("fds", "famicom disk"), "Nintendo - Family Computer Disk System (FDS)"),
+    (("virtualboy", "virtual boy"), "Nintendo - Virtual Boy"),
+    (("segacd", "sega cd", "mega-cd", "megacd"), "Sega - Mega-CD - Sega CD"),
+    (("sega32x", "32x"), "Sega - 32X"),
+    (("sg1000", "sg-1000"), "Sega - SG-1000"),
+    (("tgcd", "pcenginecd", "turbografx cd"), "NEC - PC Engine CD - TurboGrafx-CD"),
+    (("neogeocd", "neo geo cd"), "SNK - Neo Geo CD"),
+    (("pcfx", "pc-fx"), "NEC - PC-FX"),
+    (("atari2600", "2600"), "Atari - Atari 2600"),
+    (("atari5200", "5200"), "Atari - Atari 5200"),
+    (("atari7800", "7800"), "Atari - Atari 7800"),
+    (("jaguar",), "Atari - Atari Jaguar (J64)"),
+    (("3do",), "Panasonic - 3DO Interactive Multiplayer"),
+    (("cdi", "cd-i"), "Philips - CD-i"),
+    (("msx",), "Microsoft - MSX"),
+]
+
+
+def _norm_catalog_key(val: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (val or "").lower())
+
+
+def _build_catalog_indexes(
+    catalog: list[dict[str, Any]],
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    by_path = {str(item.get("path") or ""): item for item in catalog if item.get("path")}
+    by_norm_name: dict[str, dict[str, Any]] = {}
+    for item in catalog:
+        nk = _norm_catalog_key(str(item.get("name") or ""))
+        if nk and nk not in by_norm_name:
+            by_norm_name[nk] = item
+    return by_path, by_norm_name
+
+
+def _resolve_platform_cloud_paths(
+    pid: int,
+    plat: Any,
+    catalog: list[dict[str, Any]],
+    by_norm_name: dict[str, dict[str, Any]],
+) -> list[str]:
+    paths = get_synced_paths(pid)
+    if paths or not catalog or not plat:
+        return paths
+    cands = [
+        plat.custom_name or "",
+        plat.name or "",
+        plat.slug or "",
+        plat.fs_slug or "",
+    ]
+    for cand in cands:
+        matched = by_norm_name.get(_norm_catalog_key(cand))
+        if matched and matched.get("path"):
+            return [str(matched["path"])]
+    low_cands = [c.lower() for c in cands if c]
+    for keys, target_name in _CATALOG_ALIASES:
+        if any(k == h or k in h for h in low_cands for k in keys):
+            matched = by_norm_name.get(_norm_catalog_key(target_name))
+            if matched and matched.get("path"):
+                return [str(matched["path"])]
+    return []
+
+
+async def sync_single_platform(platform_id: int) -> dict[str, Any]:
+    """Sync cloud ROMs/BIOS for a single platform and return explicit per-platform status."""
+    from handler.database import db_platform_handler
+
+    plat = db_platform_handler.get_platform(platform_id)
+    display_name = (plat.display_name or plat.name) if plat else str(platform_id)
+    base: dict[str, Any] = {
+        "platform_id": platform_id,
+        "fs_slug": plat.fs_slug if plat else "",
+        "slug": plat.slug if plat else "",
+        "display_name": display_name,
+        "added": 0,
+        "bios_added": 0,
+        "total_catalog": 0,
+        "status": "no_match",
+        "error": None,
+    }
+    if not is_cloud_enabled():
+        base["status"] = "error"
+        base["error"] = "尚未設定雲端清單網址"
+        return base
+
+    try:
+        catalog = await fetch_online_catalog(force_refresh=False)
+    except Exception as exc:
+        base["status"] = "error"
+        base["error"] = f"讀取雲端目錄失敗：{exc}"
+        return base
+
+    by_path, by_norm_name = _build_catalog_indexes(catalog)
+    paths = _resolve_platform_cloud_paths(platform_id, plat, catalog, by_norm_name)
+    if not paths:
+        return base
+
+    total_added = 0
+    total_bios = 0
+    total_catalog = 0
+    last_error: str | None = None
+    succeeded = False
+    for p in paths:
+        item = by_path.get(p)
+        name = str(item.get("name") or "") if item else ""
+        try:
+            res = await sync_catalog_to_library(
+                platform_id=platform_id,
+                path=p,
+                name=name,
+            )
+            succeeded = True
+            total_added += int(res.get("added") or 0)
+            total_bios += int(res.get("bios_added") or 0)
+            total_catalog += int(res.get("total_catalog") or 0)
+        except Exception as exc:
+            last_error = str(exc)
+            log.warning(f"Minerva: cloud sync failed for platform {platform_id} ({p}): {exc}")
+
+    base["added"] = total_added
+    base["bios_added"] = total_bios
+    base["total_catalog"] = total_catalog
+    if succeeded:
+        base["status"] = "ok"
+        base["error"] = last_error
+    else:
+        base["status"] = "error"
+        base["error"] = last_error or "同步失敗"
+    return base
+
+
 async def sync_cloud_for_platforms(
     platform_ids: list[int],
     on_platform_synced: Any = None,
@@ -1015,65 +1177,7 @@ async def sync_cloud_for_platforms(
         log.warning(f"Minerva: cloud catalog fetch skipped during scan: {exc}")
         catalog = []
 
-    by_path = {str(item.get("path") or ""): item for item in catalog if item.get("path")}
-
-    def _norm_key(val: str) -> str:
-        return re.sub(r"[^a-z0-9]+", "", (val or "").lower())
-
-    by_norm_name: dict[str, dict[str, Any]] = {}
-    for item in catalog:
-        nk = _norm_key(str(item.get("name") or ""))
-        if nk and nk not in by_norm_name:
-            by_norm_name[nk] = item
-
-    _CATALOG_ALIASES: list[tuple[tuple[str, ...], str]] = [
-        (("gba", "game boy advance"), "Nintendo - Game Boy Advance"),
-        (("gbc", "game boy color"), "Nintendo - Game Boy Color"),
-        (("gb", "game boy"), "Nintendo - Game Boy"),
-        (("sfc", "snes", "super nintendo"), "Nintendo - Super Nintendo Entertainment System"),
-        (("fc", "nes", "famicom", "nintendo entertainment system"), "Nintendo - Nintendo Entertainment System"),
-        (("n64", "nintendo 64"), "Nintendo - Nintendo 64"),
-        (("3ds", "nintendo 3ds"), "Nintendo - Nintendo 3DS"),
-        (("nds", "nintendo ds"), "Nintendo - Nintendo DS"),
-        (("ngc", "gc", "gamecube", "nintendo gamecube"), "Nintendo - GameCube"),
-        (("wiiu", "wii u"), "Nintendo - Wii U"),
-        (("wii",), "Nintendo - Wii"),
-        (("psvita", "vita", "playstation vita"), "Sony - PlayStation Vita"),
-        (("psp", "playstation portable"), "Sony - PlayStation Portable"),
-        (("ps3", "playstation 3"), "Sony - PlayStation 3"),
-        (("ps2", "playstation 2"), "Sony - PlayStation 2"),
-        (("ps1", "psx", "playstation"), "Sony - PlayStation"),
-        (("md", "genesis", "mega drive", "megadrive"), "Sega - Mega Drive - Genesis"),
-        (("sms", "mastersystem", "master system"), "Sega - Master System - Mark III"),
-        (("gg", "game gear", "gamegear"), "Sega - Game Gear"),
-        (("saturn", "sega saturn"), "Sega - Saturn"),
-        (("dc", "dreamcast"), "Sega - Dreamcast"),
-        (("xbox360", "xbox 360"), "Microsoft - Xbox 360"),
-        (("xbox",), "Microsoft - Xbox"),
-        (("tg16", "pcengine", "turbografx"), "NEC - PC Engine - TurboGrafx 16"),
-        (("neo-geo-pocket-color", "ngpc", "pocket color"), "SNK - Neo Geo Pocket Color"),
-        (("neo-geo-pocket", "ngp", "neo geo pocket"), "SNK - Neo Geo Pocket"),
-        (("neogeoaes", "neogeo", "neo geo"), "SNK - Neo Geo"),
-        (("wonderswan-color", "wsc", "wonderswan color"), "Bandai - WonderSwan Color"),
-        (("wonderswan", "ws"), "Bandai - WonderSwan"),
-        (("lynx", "atari lynx"), "Atari - Atari Lynx (LNX)"),
-        (("arcade", "mame"), "ROMs (non-merged)"),
-        (("fds", "famicom disk"), "Nintendo - Family Computer Disk System (FDS)"),
-        (("virtualboy", "virtual boy"), "Nintendo - Virtual Boy"),
-        (("segacd", "sega cd", "mega-cd", "megacd"), "Sega - Mega-CD - Sega CD"),
-        (("sega32x", "32x"), "Sega - 32X"),
-        (("sg1000", "sg-1000"), "Sega - SG-1000"),
-        (("tgcd", "pcenginecd", "turbografx cd"), "NEC - PC Engine CD - TurboGrafx-CD"),
-        (("neogeocd", "neo geo cd"), "SNK - Neo Geo CD"),
-        (("pcfx", "pc-fx"), "NEC - PC-FX"),
-        (("atari2600", "2600"), "Atari - Atari 2600"),
-        (("atari5200", "5200"), "Atari - Atari 5200"),
-        (("atari7800", "7800"), "Atari - Atari 7800"),
-        (("jaguar",), "Atari - Atari Jaguar (J64)"),
-        (("3do",), "Panasonic - 3DO Interactive Multiplayer"),
-        (("cdi", "cd-i"), "Philips - CD-i"),
-        (("msx",), "Microsoft - MSX"),
-    ]
+    by_path, by_norm_name = _build_catalog_indexes(catalog)
 
     results: list[dict[str, Any]] = []
     seen: set[int] = set()
@@ -1082,27 +1186,7 @@ async def sync_cloud_for_platforms(
             continue
         seen.add(pid)
         plat = db_platform_handler.get_platform(pid)
-        paths = get_synced_paths(pid)
-        if not paths and catalog and plat:
-            cands = [
-                plat.custom_name or "",
-                plat.name or "",
-                plat.slug or "",
-                plat.fs_slug or "",
-            ]
-            for cand in cands:
-                matched = by_norm_name.get(_norm_key(cand))
-                if matched and matched.get("path"):
-                    paths = [str(matched["path"])]
-                    break
-            if not paths:
-                low_cands = [c.lower() for c in cands if c]
-                for keys, target_name in _CATALOG_ALIASES:
-                    if any(k == h or k in h for h in low_cands for k in keys):
-                        matched = by_norm_name.get(_norm_key(target_name))
-                        if matched and matched.get("path"):
-                            paths = [str(matched["path"])]
-                            break
+        paths = _resolve_platform_cloud_paths(pid, plat, catalog, by_norm_name)
         for p in paths:
             item = by_path.get(p)
             name = str(item.get("name") or "") if item else ""

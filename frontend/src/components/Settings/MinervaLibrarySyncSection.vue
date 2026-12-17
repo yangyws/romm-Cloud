@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useSnackbar } from "@/composables/useSnackbar";
 import { setMinervaCloudEnabled } from "@/composables/useMinervaCloud";
 import { RButton, RIcon } from "@/lib";
@@ -9,12 +9,16 @@ import storePlatforms from "@/stores/platforms";
 const snackbar = useSnackbar();
 const platformsStore = storePlatforms();
 
+type PlatformSyncStatus = "pending" | "running" | "ok" | "no_match" | "error";
+
 interface CloudSyncPlatformSummary {
   platform_id: number;
   display_name: string;
   added: number;
   bios_added: number;
   total_catalog: number;
+  status: PlatformSyncStatus;
+  error?: string | null;
 }
 
 const initializingPlatforms = ref(false);
@@ -23,6 +27,35 @@ const savingCloudConfig = ref(false);
 const cloudEnabled = ref(false);
 const archiveUrl = ref("");
 const syncResults = ref<CloudSyncPlatformSummary[]>([]);
+const currentSyncPlatform = ref("");
+
+const completedSyncCount = computed(
+  () =>
+    syncResults.value.filter(
+      (r) => r.status === "ok" || r.status === "no_match" || r.status === "error",
+    ).length,
+);
+
+const syncProgressPercent = computed(() => {
+  if (syncResults.value.length === 0) return 0;
+  return Math.round((completedSyncCount.value / syncResults.value.length) * 100);
+});
+
+const totalSyncCatalog = computed(() =>
+  syncResults.value.reduce((acc, r) => acc + (r.total_catalog || 0), 0),
+);
+
+const totalSyncAdded = computed(() =>
+  syncResults.value.reduce((acc, r) => acc + (r.added || 0), 0),
+);
+
+const noMatchSyncCount = computed(
+  () => syncResults.value.filter((r) => r.status === "no_match").length,
+);
+
+const errorSyncCount = computed(
+  () => syncResults.value.filter((r) => r.status === "error").length,
+);
 
 async function handleInitEmptyPlatforms() {
   initializingPlatforms.value = true;
@@ -81,22 +114,54 @@ async function saveCloudConfig() {
 
 async function handleSyncAllCloud() {
   syncingAllCloud.value = true;
+  currentSyncPlatform.value = "載入平台清單中...";
   try {
-    const { data } = await api.post<{
-      platforms: CloudSyncPlatformSummary[];
-      total_added: number;
-      total_catalog: number;
-    }>("/minerva/library/sync-all");
-    syncResults.value = data.platforms ?? [];
+    await platformsStore.fetchPlatforms({ force: true });
+    const platforms = [...platformsStore.platforms].sort((a, b) =>
+      (a.display_name || a.name || a.slug).localeCompare(
+        b.display_name || b.name || b.slug,
+      ),
+    );
+    syncResults.value = platforms.map((p) => ({
+      platform_id: p.id,
+      display_name: p.display_name || p.name || p.slug,
+      added: 0,
+      bios_added: 0,
+      total_catalog: 0,
+      status: "pending",
+      error: null,
+    }));
+
+    for (const row of syncResults.value) {
+      row.status = "running";
+      currentSyncPlatform.value = row.display_name;
+      try {
+        const { data } = await api.post<CloudSyncPlatformSummary>(
+          `/minerva/library/sync-platform/${row.platform_id}`,
+        );
+        row.added = data.added ?? 0;
+        row.bios_added = data.bios_added ?? 0;
+        row.total_catalog = data.total_catalog ?? 0;
+        row.status = data.status || "ok";
+        row.error = data.error ?? null;
+      } catch (err: unknown) {
+        const e = err as { response?: { data?: { detail?: string } }; message?: string };
+        row.status = "error";
+        row.error = e?.response?.data?.detail || e?.message || "請求失敗";
+      }
+    }
+
+    currentSyncPlatform.value = "";
     await platformsStore.fetchPlatforms({ force: true });
     snackbar.success(
-      `已同步 ${syncResults.value.length} 個平台雲端清單（共 ${data.total_catalog.toLocaleString()} 筆，本次新增 ${data.total_added.toLocaleString()} 筆）`,
+      `已同步 ${syncResults.value.length} 個平台（共 ${totalSyncCatalog.value.toLocaleString()} 筆，新增 ${totalSyncAdded.value.toLocaleString()} 筆，無對應 ${noMatchSyncCount.value} 個）`,
     );
   } catch (err: unknown) {
     const e = err as { response?: { data?: { detail?: string } } };
     snackbar.error(e?.response?.data?.detail || "同步全平台雲端清單失敗");
   } finally {
     syncingAllCloud.value = false;
+    currentSyncPlatform.value = "";
   }
 }
 
@@ -173,16 +238,61 @@ onMounted(() => {
     </div>
 
     <div v-if="syncResults.length > 0" class="r-minerva-sync__form">
+      <div class="r-minerva-sync__progress">
+        <div class="r-minerva-sync__progress-head">
+          <span>
+            {{
+              syncingAllCloud
+                ? `正在同步：${currentSyncPlatform || "..."}`
+                : "全平台雲端清單同步完成"
+            }}
+          </span>
+          <span>
+            {{ completedSyncCount }} / {{ syncResults.length }}（{{ syncProgressPercent }}%）
+          </span>
+        </div>
+        <div class="r-minerva-sync__progress-track">
+          <div
+            class="r-minerva-sync__progress-bar"
+            :class="{
+              'r-minerva-sync__progress-bar--done': !syncingAllCloud && errorSyncCount === 0,
+              'r-minerva-sync__progress-bar--error': !syncingAllCloud && errorSyncCount > 0,
+            }"
+            :style="{ width: `${syncProgressPercent}%` }"
+          />
+        </div>
+        <div class="r-minerva-sync__progress-meta">
+          總雲端筆數：{{ totalSyncCatalog.toLocaleString() }}｜本次新增：{{
+            totalSyncAdded.toLocaleString()
+          }}｜無對應清單：{{ noMatchSyncCount }}｜失敗：{{ errorSyncCount }}
+        </div>
+      </div>
+
       <div class="r-minerva-sync__field">
-        <label>各平台雲端清單統計</label>
-        <div class="r-minerva-sync__chips">
-          <span
+        <label>各平台執行狀況</label>
+        <div class="r-minerva-sync__status-list">
+          <div
             v-for="r in syncResults"
             :key="r.platform_id"
-            class="r-minerva-sync__chip r-minerva-sync__chip--active"
+            class="r-minerva-sync__status-row"
+            :class="`r-minerva-sync__status-row--${r.status}`"
           >
-            {{ r.display_name }}：{{ r.total_catalog.toLocaleString() }}（+{{ r.added.toLocaleString() }}）
-          </span>
+            <span class="r-minerva-sync__status-name">{{ r.display_name }}</span>
+            <span class="r-minerva-sync__status-detail">
+              <template v-if="r.status === 'pending'">等待中</template>
+              <template v-else-if="r.status === 'running'">同步中...</template>
+              <template v-else-if="r.status === 'ok'">
+                完成：共 {{ r.total_catalog.toLocaleString() }} 筆（+{{
+                  r.added.toLocaleString()
+                }}
+                ROM<template v-if="r.bios_added > 0">
+                  、+{{ r.bios_added.toLocaleString() }} BIOS</template
+                >）
+              </template>
+              <template v-else-if="r.status === 'no_match'">無對應雲端清單</template>
+              <template v-else>失敗：{{ r.error || "未知錯誤" }}</template>
+            </span>
+          </div>
         </div>
       </div>
     </div>
@@ -383,5 +493,55 @@ onMounted(() => {
 .r-minerva-sync__diff-new {
   color: #34d399;
   font-weight: 600;
+}
+
+.r-minerva-sync__status-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.r-minerva-sync__status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.r-minerva-sync__status-row--running {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.r-minerva-sync__status-row--ok {
+  border-color: rgba(56, 211, 153, 0.35);
+  background: rgba(56, 211, 153, 0.08);
+}
+
+.r-minerva-sync__status-row--error {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.1);
+}
+
+.r-minerva-sync__status-row--no_match,
+.r-minerva-sync__status-row--pending {
+  opacity: 0.65;
+}
+
+.r-minerva-sync__status-name {
+  font-weight: 600;
+}
+
+.r-minerva-sync__status-detail {
+  font-size: 0.8rem;
+  text-align: right;
 }
 </style>

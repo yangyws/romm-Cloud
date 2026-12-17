@@ -312,6 +312,16 @@ async def sync_library_from_minerva(
         ) from exc
 
 
+@protected_route(router.post, "/library/sync-platform/{platform_id}", [Scope.PLATFORMS_WRITE])
+async def sync_single_platform_from_minerva(request: Request, platform_id: int):
+    if not cloud_handler.is_cloud_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="尚未設定雲端清單網址",
+        )
+    return await cloud_handler.sync_single_platform(platform_id)
+
+
 @protected_route(router.post, "/library/sync-all", [Scope.PLATFORMS_WRITE])
 async def sync_all_library_from_minerva(request: Request):
     from handler.database import db_platform_handler
