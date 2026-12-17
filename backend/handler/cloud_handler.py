@@ -1053,8 +1053,23 @@ async def sync_cloud_for_platforms(platform_ids: list[int]) -> None:
         (("neogeoaes", "neogeo", "neo geo"), "SNK - Neo Geo"),
         (("wonderswan-color", "wsc", "wonderswan color"), "Bandai - WonderSwan Color"),
         (("wonderswan", "ws"), "Bandai - WonderSwan"),
-        (("lynx", "atari lynx"), "Atari - Lynx"),
-        (("arcade", "mame", "fbneo"), "MAME"),
+        (("lynx", "atari lynx"), "Atari - Atari Lynx (LNX)"),
+        (("arcade", "mame"), "ROMs (non-merged)"),
+        (("fds", "famicom disk"), "Nintendo - Family Computer Disk System (FDS)"),
+        (("virtualboy", "virtual boy"), "Nintendo - Virtual Boy"),
+        (("segacd", "sega cd", "mega-cd", "megacd"), "Sega - Mega-CD - Sega CD"),
+        (("sega32x", "32x"), "Sega - 32X"),
+        (("sg1000", "sg-1000"), "Sega - SG-1000"),
+        (("tgcd", "pcenginecd", "turbografx cd"), "NEC - PC Engine CD - TurboGrafx-CD"),
+        (("neogeocd", "neo geo cd"), "SNK - Neo Geo CD"),
+        (("pcfx", "pc-fx"), "NEC - PC-FX"),
+        (("atari2600", "2600"), "Atari - Atari 2600"),
+        (("atari5200", "5200"), "Atari - Atari 5200"),
+        (("atari7800", "7800"), "Atari - Atari 7800"),
+        (("jaguar",), "Atari - Atari Jaguar (J64)"),
+        (("3do",), "Panasonic - 3DO Interactive Multiplayer"),
+        (("cdi", "cd-i"), "Philips - CD-i"),
+        (("msx",), "Microsoft - MSX"),
     ]
 
     seen: set[int] = set()
@@ -1089,7 +1104,7 @@ async def sync_cloud_for_platforms(platform_ids: list[int]) -> None:
             item = by_path.get(p)
             name = str(item.get("name") or "") if item else ""
             try:
-                await sync_library_for_platform(
+                await sync_catalog_to_library(
                     platform_id=pid,
                     path=p,
                     name=name,
