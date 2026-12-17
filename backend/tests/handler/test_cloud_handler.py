@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from handler import minerva_handler
+from handler import cloud_handler
 
 
 def _bencode(val: object) -> bytes:
@@ -44,44 +44,44 @@ def _make_multifile_torrent() -> bytes:
 
 
 def test_import_search_and_delete_torrent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(minerva_handler, "RESOURCES_BASE_PATH", str(tmp_path / "resources"))
-    monkeypatch.setattr(minerva_handler, "LIBRARY_BASE_PATH", str(tmp_path / "library"))
+    monkeypatch.setattr(cloud_handler, "RESOURCES_BASE_PATH", str(tmp_path / "resources"))
+    monkeypatch.setattr(cloud_handler, "LIBRARY_BASE_PATH", str(tmp_path / "library"))
 
     raw = _make_multifile_torrent()
-    info = minerva_handler.import_torrent_bytes(raw, filename_hint="GBA_Set.torrent")
+    info = cloud_handler.import_torrent_bytes(raw, filename_hint="GBA_Set.torrent")
 
     assert info["name"] == "GBA_Set"
     assert info["file_count"] == 2
     assert info["total_size"] == 3072
 
-    torrents = minerva_handler.list_torrents()
+    torrents = cloud_handler.list_torrents()
     assert len(torrents) == 1
     assert torrents[0]["id"] == info["id"]
 
-    res = minerva_handler.search_files("zelda minish", torrent_id=info["id"])
+    res = cloud_handler.search_files("zelda minish", torrent_id=info["id"])
     assert res["total"] == 1
     assert res["items"][0]["file_index"] == 1
     assert res["items"][0]["file_name"] == "Legend of Zelda - Minish Cap (USA).zip"
 
-    assert minerva_handler.delete_torrent(info["id"]) is True
-    assert minerva_handler.list_torrents() == []
+    assert cloud_handler.delete_torrent(info["id"]) is True
+    assert cloud_handler.list_torrents() == []
 
 
 @pytest.mark.asyncio
 async def test_download_and_auto_import_to_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     lib_dir = tmp_path / "library"
     (lib_dir / "roms" / "GBA").mkdir(parents=True)
-    monkeypatch.setattr(minerva_handler, "RESOURCES_BASE_PATH", str(tmp_path / "resources"))
-    monkeypatch.setattr(minerva_handler, "LIBRARY_BASE_PATH", str(lib_dir))
+    monkeypatch.setattr(cloud_handler, "RESOURCES_BASE_PATH", str(tmp_path / "resources"))
+    monkeypatch.setattr(cloud_handler, "LIBRARY_BASE_PATH", str(lib_dir))
 
-    info = minerva_handler.import_torrent_bytes(_make_multifile_torrent())
+    info = cloud_handler.import_torrent_bytes(_make_multifile_torrent())
 
     ensure_mock = AsyncMock()
     add_mock = AsyncMock(return_value="gid-1234")
-    monkeypatch.setattr(minerva_handler.aria2_client, "ensure_running", ensure_mock)
-    monkeypatch.setattr(minerva_handler.aria2_client, "add_torrent", add_mock)
+    monkeypatch.setattr(cloud_handler.aria2_client, "ensure_running", ensure_mock)
+    monkeypatch.setattr(cloud_handler.aria2_client, "add_torrent", add_mock)
 
-    started = await minerva_handler.start_download(
+    started = await cloud_handler.start_download(
         torrent_id=info["id"], file_index=2, platform_folder="GBA"
     )
     assert started["gid"] == "gid-1234"
@@ -97,17 +97,17 @@ async def test_download_and_auto_import_to_library(tmp_path: Path, monkeypatch: 
     dl_file.write_bytes(b"ROMDATA")
 
     monkeypatch.setattr(
-        minerva_handler.aria2_client,
+        cloud_handler.aria2_client,
         "tell_active",
         AsyncMock(return_value=[]),
     )
     monkeypatch.setattr(
-        minerva_handler.aria2_client,
+        cloud_handler.aria2_client,
         "tell_waiting",
         AsyncMock(return_value=[]),
     )
     monkeypatch.setattr(
-        minerva_handler.aria2_client,
+        cloud_handler.aria2_client,
         "tell_stopped",
         AsyncMock(
             return_value=[
@@ -124,11 +124,11 @@ async def test_download_and_auto_import_to_library(tmp_path: Path, monkeypatch: 
         ),
     )
     rm_mock = AsyncMock(return_value="OK")
-    monkeypatch.setattr(minerva_handler.aria2_client, "remove_download_result", rm_mock)
+    monkeypatch.setattr(cloud_handler.aria2_client, "remove_download_result", rm_mock)
     sync_mock = lambda *args, **kwargs: None
-    monkeypatch.setattr(minerva_handler, "_mark_or_scan_imported_rom", sync_mock)
+    monkeypatch.setattr(cloud_handler, "_mark_or_scan_imported_rom", sync_mock)
 
-    tasks_resp = await minerva_handler.sync_and_list_tasks()
+    tasks_resp = await cloud_handler.sync_and_list_tasks()
     assert tasks_resp["aria2_connected"] is True
     assert tasks_resp["tasks"][0]["status"] == "completed"
     assert tasks_resp["tasks"][0]["progress_pct"] == 100.0
@@ -144,10 +144,10 @@ async def test_download_and_auto_import_to_library(tmp_path: Path, monkeypatch: 
 async def test_online_magnet_two_stage_single_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     lib_dir = tmp_path / "library"
     (lib_dir / "roms" / "GBA").mkdir(parents=True)
-    monkeypatch.setattr(minerva_handler, "RESOURCES_BASE_PATH", str(tmp_path / "resources"))
-    monkeypatch.setattr(minerva_handler, "LIBRARY_BASE_PATH", str(lib_dir))
+    monkeypatch.setattr(cloud_handler, "RESOURCES_BASE_PATH", str(tmp_path / "resources"))
+    monkeypatch.setattr(cloud_handler, "LIBRARY_BASE_PATH", str(lib_dir))
 
-    with minerva_handler._get_conn() as conn:
+    with cloud_handler._get_conn() as conn:
         conn.execute(
             "INSERT INTO torrents (id, name, info_hash, file_count, total_size, torrent_path, source_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             ("online:test", "GBA", "online:test", 1, 2048, "", "online", 1),
@@ -183,17 +183,17 @@ async def test_online_magnet_two_stage_single_file(tmp_path: Path, monkeypatch: 
         async def get(self, *args, **kwargs):
             return _FakeResp()
 
-    monkeypatch.setattr(minerva_handler.httpx2, "AsyncClient", _FakeClient)
-    monkeypatch.setattr(minerva_handler.aria2_client, "ensure_running", AsyncMock())
+    monkeypatch.setattr(cloud_handler.httpx2, "AsyncClient", _FakeClient)
+    monkeypatch.setattr(cloud_handler.aria2_client, "ensure_running", AsyncMock())
     add_uri_mock = AsyncMock(return_value="gid-meta-1")
     add_torrent_mock = AsyncMock(return_value="gid-file-2")
     rm_mock = AsyncMock(return_value="OK")
-    monkeypatch.setattr(minerva_handler.aria2_client, "add_uri", add_uri_mock)
-    monkeypatch.setattr(minerva_handler.aria2_client, "add_torrent", add_torrent_mock)
-    monkeypatch.setattr(minerva_handler.aria2_client, "remove_download_result", rm_mock)
-    monkeypatch.setattr(minerva_handler, "_mark_or_scan_imported_rom", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cloud_handler.aria2_client, "add_uri", add_uri_mock)
+    monkeypatch.setattr(cloud_handler.aria2_client, "add_torrent", add_torrent_mock)
+    monkeypatch.setattr(cloud_handler.aria2_client, "remove_download_result", rm_mock)
+    monkeypatch.setattr(cloud_handler, "_mark_or_scan_imported_rom", lambda *args, **kwargs: None)
 
-    started = await minerva_handler.start_download(
+    started = await cloud_handler.start_download(
         torrent_id="online:test", file_index=999, platform_folder="GBA"
     )
     assert started["gid"] == "gid-meta-1"
@@ -205,15 +205,15 @@ async def test_online_magnet_two_stage_single_file(tmp_path: Path, monkeypatch: 
     tmp_dir = Path(uri_opts["dir"])
     (tmp_dir / "meta.torrent").write_bytes(_make_multifile_torrent())
 
-    monkeypatch.setattr(minerva_handler.aria2_client, "tell_active", AsyncMock(return_value=[]))
-    monkeypatch.setattr(minerva_handler.aria2_client, "tell_waiting", AsyncMock(return_value=[]))
+    monkeypatch.setattr(cloud_handler.aria2_client, "tell_active", AsyncMock(return_value=[]))
+    monkeypatch.setattr(cloud_handler.aria2_client, "tell_waiting", AsyncMock(return_value=[]))
     monkeypatch.setattr(
-        minerva_handler.aria2_client,
+        cloud_handler.aria2_client,
         "tell_stopped",
         AsyncMock(return_value=[{"gid": "gid-meta-1", "status": "complete"}]),
     )
 
-    resp1 = await minerva_handler.sync_and_list_tasks()
+    resp1 = await cloud_handler.sync_and_list_tasks()
     assert resp1["tasks"][0]["gid"] == "gid-file-2"
     assert resp1["tasks"][0]["status"] == "downloading"
     assert resp1["tasks"][0]["progress_pct"] == 0.0
@@ -227,7 +227,7 @@ async def test_online_magnet_two_stage_single_file(tmp_path: Path, monkeypatch: 
     dl_file.parent.mkdir(parents=True, exist_ok=True)
     dl_file.write_bytes(b"ACTUAL_ROM")
     monkeypatch.setattr(
-        minerva_handler.aria2_client,
+        cloud_handler.aria2_client,
         "tell_stopped",
         AsyncMock(
             return_value=[
@@ -243,7 +243,7 @@ async def test_online_magnet_two_stage_single_file(tmp_path: Path, monkeypatch: 
             ]
         ),
     )
-    resp2 = await minerva_handler.sync_and_list_tasks()
+    resp2 = await cloud_handler.sync_and_list_tasks()
     assert resp2["tasks"][0]["status"] == "completed"
     final_rom = lib_dir / "roms" / "GBA" / "Metroid Fusion (USA).zip"
     assert final_rom.exists()

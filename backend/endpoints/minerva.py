@@ -11,7 +11,7 @@ from pydantic import Field
 from adapters.services.aria2 import Aria2Error
 from decorators.auth import protected_route
 from endpoints.responses.base import BaseModel
-from handler import minerva_handler
+from handler import cloud_handler
 from handler.auth.constants import Scope
 from utils.router import APIRouter
 
@@ -59,13 +59,13 @@ class CloudConfigPayload(BaseModel):
 
 @protected_route(router.get, "/config", [Scope.ROMS_WRITE])
 async def get_cloud_config(request: Request):
-    return minerva_handler.get_cloud_config()
+    return cloud_handler.get_cloud_config()
 
 
 @protected_route(router.post, "/config", [Scope.ROMS_WRITE])
 async def update_cloud_config(request: Request, payload: CloudConfigPayload):
     try:
-        return minerva_handler.update_cloud_config(payload.model_dump())
+        return cloud_handler.update_cloud_config(payload.model_dump())
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -79,7 +79,7 @@ async def get_minerva_catalog(
     refresh: bool = Query(default=False),
 ):
     try:
-        platforms = await minerva_handler.fetch_online_catalog(force_refresh=refresh)
+        platforms = await cloud_handler.fetch_online_catalog(force_refresh=refresh)
         return {"platforms": platforms}
     except ValueError as exc:
         raise HTTPException(
@@ -99,7 +99,7 @@ async def sync_minerva_catalog_platform(
     payload: SyncCatalogPayload,
 ):
     try:
-        return await minerva_handler.sync_online_platform(
+        return await cloud_handler.sync_online_platform(
             path=payload.path, name=payload.name
         )
     except ValueError as exc:
@@ -116,7 +116,7 @@ async def sync_minerva_catalog_platform(
 
 @protected_route(router.get, "/torrents", [Scope.ROMS_WRITE])
 async def get_torrents(request: Request):
-    return {"torrents": minerva_handler.list_torrents()}
+    return {"torrents": cloud_handler.list_torrents()}
 
 
 @protected_route(router.post, "/torrents/upload", [Scope.ROMS_WRITE])
@@ -131,7 +131,7 @@ async def upload_torrent(
             detail="Empty .torrent file",
         )
     try:
-        info = minerva_handler.import_torrent_bytes(raw, filename_hint=file.filename or "")
+        info = cloud_handler.import_torrent_bytes(raw, filename_hint=file.filename or "")
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -146,7 +146,7 @@ async def fetch_torrent(
     payload: FetchTorrentPayload,
 ):
     try:
-        return await minerva_handler.fetch_torrent_url(payload.url.strip())
+        return await cloud_handler.fetch_torrent_url(payload.url.strip())
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -156,7 +156,7 @@ async def fetch_torrent(
 
 @protected_route(router.delete, "/torrents/{torrent_id}", [Scope.ROMS_WRITE])
 async def delete_torrent(request: Request, torrent_id: str):
-    if not minerva_handler.delete_torrent(torrent_id):
+    if not cloud_handler.delete_torrent(torrent_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Torrent not found")
     return {"deleted": True}
 
@@ -170,7 +170,7 @@ async def search_minerva(
     limit: int = Query(default=48, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ):
-    return minerva_handler.search_files(
+    return cloud_handler.search_files(
         query=q, torrent_id=torrent_id, region=region, limit=limit, offset=offset
     )
 
@@ -185,15 +185,15 @@ async def get_minerva_cover(
 ):
     resolved_system = (
         system.strip()
-        or minerva_handler.guess_libretro_system(torrent_name)
-        or minerva_handler.guess_libretro_system(platform_folder)
+        or cloud_handler.guess_libretro_system(torrent_name)
+        or cloud_handler.guess_libretro_system(platform_folder)
     )
     if not resolved_system:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Unknown Libretro system",
         )
-    img_path = await minerva_handler.get_or_fetch_cover(resolved_system, name)
+    img_path = await cloud_handler.get_or_fetch_cover(resolved_system, name)
     if not img_path:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -216,7 +216,7 @@ async def get_minerva_cover(
 
 @protected_route(router.get, "/platforms", [Scope.ROMS_WRITE])
 async def get_library_platforms(request: Request):
-    return {"platforms": minerva_handler.list_library_platforms()}
+    return {"platforms": cloud_handler.list_library_platforms()}
 
 
 @protected_route(router.get, "/downloaded", [Scope.ROMS_WRITE])
@@ -224,13 +224,13 @@ async def get_downloaded_files(
     request: Request,
     platform_folder: str = Query(..., min_length=1, max_length=120),
 ):
-    return {"files": minerva_handler.list_downloaded_files(platform_folder)}
+    return {"files": cloud_handler.list_downloaded_files(platform_folder)}
 
 
 @protected_route(router.post, "/download", [Scope.ROMS_WRITE])
 async def start_download(request: Request, payload: DownloadPayload):
     try:
-        return await minerva_handler.start_download(
+        return await cloud_handler.start_download(
             torrent_id=payload.torrent_id,
             file_index=payload.file_index,
             platform_folder=payload.platform_folder,
@@ -249,13 +249,13 @@ async def start_download(request: Request, payload: DownloadPayload):
 
 @protected_route(router.get, "/tasks", [Scope.ROMS_WRITE])
 async def get_tasks(request: Request, platform_folder: str = Query(default="")):
-    return await minerva_handler.sync_and_list_tasks(platform_folder=platform_folder)
+    return await cloud_handler.sync_and_list_tasks(platform_folder=platform_folder)
 
 
 @protected_route(router.post, "/tasks/{gid}/pause", [Scope.ROMS_WRITE])
 async def pause_task(request: Request, gid: str):
     try:
-        return await minerva_handler.pause_task(gid)
+        return await cloud_handler.pause_task(gid)
     except Aria2Error as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
@@ -265,7 +265,7 @@ async def pause_task(request: Request, gid: str):
 @protected_route(router.post, "/tasks/{gid}/resume", [Scope.ROMS_WRITE])
 async def resume_task(request: Request, gid: str):
     try:
-        return await minerva_handler.resume_task(gid)
+        return await cloud_handler.resume_task(gid)
     except Aria2Error as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
@@ -277,13 +277,13 @@ async def clear_finished_tasks(
     request: Request,
     scope: str = Query(default="completed", pattern="^(completed|error|finished)$"),
 ):
-    removed = await minerva_handler.clear_finished_tasks(scope=scope)
+    removed = await cloud_handler.clear_finished_tasks(scope=scope)
     return {"removed": removed}
 
 
 @protected_route(router.delete, "/tasks/{gid}", [Scope.ROMS_WRITE])
 async def cancel_task(request: Request, gid: str):
-    if not await minerva_handler.cancel_task(gid):
+    if not await cloud_handler.cancel_task(gid):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     return {"removed": True}
 
@@ -294,7 +294,7 @@ async def sync_library_from_minerva(
     payload: SyncLibraryPayload,
 ):
     try:
-        return await minerva_handler.sync_catalog_to_library(
+        return await cloud_handler.sync_catalog_to_library(
             platform_id=payload.platform_id,
             path=payload.path,
             name=payload.name,
@@ -314,18 +314,18 @@ async def sync_library_from_minerva(
 
 @protected_route(router.get, "/library/{platform_id}/synced", [Scope.PLATFORMS_READ])
 async def get_synced_library_paths(request: Request, platform_id: int):
-    return {"paths": minerva_handler.get_synced_paths(platform_id)}
+    return {"paths": cloud_handler.get_synced_paths(platform_id)}
 
 
 @protected_route(router.get, "/library/bindings", [Scope.PLATFORMS_READ])
 async def get_cloud_bindings(request: Request):
-    return {"bindings": minerva_handler.list_platform_bindings()}
+    return {"bindings": cloud_handler.list_platform_bindings()}
 
 
 @protected_route(router.post, "/library/bind", [Scope.PLATFORMS_WRITE])
 async def bind_cloud_library(request: Request, payload: SyncLibraryPayload):
     try:
-        paths = minerva_handler.bind_platform_cloud_path(
+        paths = cloud_handler.bind_platform_cloud_path(
             payload.platform_id, payload.path
         )
         return {"platform_id": payload.platform_id, "paths": paths}
@@ -338,7 +338,7 @@ async def bind_cloud_library(request: Request, payload: SyncLibraryPayload):
 
 @protected_route(router.delete, "/library/bind/{platform_id}", [Scope.PLATFORMS_WRITE])
 async def unbind_cloud_library(request: Request, platform_id: int):
-    minerva_handler.unbind_platform_cloud_path(platform_id)
+    cloud_handler.unbind_platform_cloud_path(platform_id)
     return {"platform_id": platform_id, "paths": []}
 
 
@@ -348,33 +348,33 @@ async def clear_missing_library(
     platform_id: int,
     path: str = Query(default=""),
 ):
-    deleted = minerva_handler.clear_missing_library_roms(platform_id, path=path)
+    deleted = cloud_handler.clear_missing_library_roms(platform_id, path=path)
     return {"deleted": deleted}
 
 
 @protected_route(router.get, "/rom-availability/{rom_id}", [Scope.ROMS_READ])
 async def get_rom_availability(request: Request, rom_id: int):
-    return {"available": minerva_handler.check_rom_availability(rom_id)}
+    return {"available": cloud_handler.check_rom_availability(rom_id)}
 
 
 @protected_route(router.post, "/platforms/init-empty", [Scope.PLATFORMS_WRITE])
 async def init_empty_library_platforms(request: Request):
-    return await minerva_handler.init_empty_platforms()
+    return await cloud_handler.init_empty_platforms()
 
 
 @protected_route(router.get, "/covers/status/{platform_id}", [Scope.PLATFORMS_READ])
 async def get_cover_prefetch_status(request: Request, platform_id: int):
-    return minerva_handler.get_cover_prefetch_status(platform_id)
+    return cloud_handler.get_cover_prefetch_status(platform_id)
 
 
 @protected_route(router.post, "/covers/prefetch/{platform_id}", [Scope.PLATFORMS_WRITE])
 async def start_cover_prefetch(request: Request, platform_id: int):
-    return minerva_handler.start_cover_prefetch(platform_id)
+    return cloud_handler.start_cover_prefetch(platform_id)
 
 
 @protected_route(router.post, "/library/rename-zh", [Scope.ROMS_WRITE])
 async def batch_rename_roms_zh(request: Request, payload: BatchRenameZhPayload):
-    return minerva_handler.batch_rename_roms_zh(
+    return cloud_handler.batch_rename_roms_zh(
         names=payload.names,
         platform_id=payload.platform_id,
         aliases=payload.aliases,
@@ -384,7 +384,7 @@ async def batch_rename_roms_zh(request: Request, payload: BatchRenameZhPayload):
 
 @protected_route(router.get, "/library/sync-tw-names/status", [Scope.ROMS_READ])
 async def get_sync_tw_names_status(request: Request):
-    return minerva_handler.get_sync_tw_names_status()
+    return cloud_handler.get_sync_tw_names_status()
 
 
 @protected_route(router.post, "/library/sync-tw-names", [Scope.ROMS_WRITE])
@@ -395,7 +395,7 @@ async def sync_tw_names(
     force_refresh: bool = False,
     check_update: bool = True,
 ):
-    return await minerva_handler.start_sync_tw_names(
+    return await cloud_handler.start_sync_tw_names(
         platform_id=platform_id,
         overwrite_name=overwrite_name,
         force_refresh=force_refresh,
@@ -406,7 +406,7 @@ async def sync_tw_names(
 @protected_route(router.post, "/download-rom/{rom_id}", [Scope.ROMS_WRITE])
 async def download_rom_by_id(request: Request, rom_id: int):
     try:
-        return await minerva_handler.start_download_for_rom(rom_id)
+        return await cloud_handler.start_download_for_rom(rom_id)
     except Aria2Error as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -422,7 +422,7 @@ async def download_rom_by_id(request: Request, rom_id: int):
 @protected_route(router.post, "/download-firmware/{firmware_id}", [Scope.ROMS_WRITE])
 async def download_firmware_by_id(request: Request, firmware_id: int):
     try:
-        return await minerva_handler.start_download_for_firmware(firmware_id)
+        return await cloud_handler.start_download_for_firmware(firmware_id)
     except Aria2Error as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

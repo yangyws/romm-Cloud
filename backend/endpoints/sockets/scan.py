@@ -840,9 +840,9 @@ async def _identify_rom(
     effective_prev_url_cover = rom.url_cover
     if not _added_rom.path_cover_s:
         try:
-            from handler import minerva_handler
+            from handler import cloud_handler
 
-            donor = minerva_handler.find_existing_cover_for_rom(
+            donor = cloud_handler.find_existing_cover_for_rom(
                 platform.id,
                 [
                     _added_rom.name or "",
@@ -1515,16 +1515,16 @@ async def scan_platforms(
             log.error(f"Couldn't rebuild the sibling groups: {e}")
 
         try:
-            from handler import minerva_handler
+            from handler import cloud_handler
 
             scanned_pids = [
                 db_platforms_by_slug[slug].id
                 for slug in platforms_to_scan
                 if slug in db_platforms_by_slug
             ]
-            if not roms_ids and scan_type != ScanType.HASHES and minerva_handler.is_cloud_enabled():
-                await minerva_handler.sync_cloud_for_platforms(scanned_pids)
-            minerva_handler.regroup_and_share_covers_for_platforms(scanned_pids)
+            if not roms_ids and scan_type != ScanType.HASHES and cloud_handler.is_cloud_enabled():
+                await cloud_handler.sync_cloud_for_platforms(scanned_pids)
+            cloud_handler.regroup_and_share_covers_for_platforms(scanned_pids)
         except Exception as e:
             log.warning(f"Minerva post-scan sync/regroup skipped: {e}")
 

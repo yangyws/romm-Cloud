@@ -43,9 +43,9 @@ class DBFirmwareHandler(DBBaseHandler):
         if missing is not None:
             query = query.filter(Firmware.missing_from_fs == missing)
         else:
-            from handler import minerva_handler
+            from handler import cloud_handler
 
-            if not minerva_handler.is_cloud_enabled():
+            if not cloud_handler.is_cloud_enabled():
                 query = query.filter(Firmware.missing_from_fs.is_(False))
 
         # Firmware inherits its platform's visibility: hide firmware whose

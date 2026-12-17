@@ -17,17 +17,11 @@ from urllib.parse import quote
 
 import httpx2
 
-DEFAULT_CLOUD_GROUPS = [
-    "No-Intro",
-    "Redump",
-    "FinalBurn Neo",
-    "MAME",
-    "HBMAME",
-    "Total DOS Collection",
-    "Hardware Target Game Database",
-    "T-En Collection",
-    "TeknoParrot",
-]
+from handler.cloud_rules import (
+    DEFAULT_CLOUD_GROUPS,
+    CloudRuleProfile,
+    resolve_rules_for_url,
+)
 
 
 @dataclass
@@ -35,16 +29,13 @@ class CloudSourceConfig:
     """Per-source reading & parsing settings for a cloud ROM catalog."""
 
     archive_url: str = ""
+    rule_profile: str = "minerva_archive"
     adapter_type: str = "html_directory"
     browse_prefix: str = "/browse/"
     rom_info_path: str = "/rom?id={id}&format=json"
     groups: list[str] | None = None
-    subdir_regex: str = (
-        r'<a\s+href="(/browse/[^"]+)"[^>]*>\s*<strong>([^<]+)/</strong>\s*</a>\s*<span>([^<]+)</span>'
-    )
-    rom_link_regex: str = (
-        r'<a\s+href="/rom\?id=(\d+)"[^>]*>([^<]+)</a>\s*<span>([^<]+)</span>'
-    )
+    subdir_regex: str = CloudRuleProfile.subdir_regex
+    rom_link_regex: str = CloudRuleProfile.rom_link_regex
 
     def effective_groups(self) -> list[str]:
         return [g.strip() for g in (self.groups or DEFAULT_CLOUD_GROUPS) if g.strip()]
@@ -73,6 +64,7 @@ def load_cloud_config(conn: Any) -> CloudSourceConfig:
             if isinstance(data, dict):
                 return CloudSourceConfig(
                     archive_url=str(data.get("archive_url") or "").strip().rstrip("/"),
+                    rule_profile=str(data.get("rule_profile") or "minerva_archive"),
                     adapter_type=str(data.get("adapter_type") or "html_directory"),
                     browse_prefix=str(data.get("browse_prefix") or "/browse/"),
                     rom_info_path=str(data.get("rom_info_path") or "/rom?id={id}&format=json"),
@@ -89,14 +81,27 @@ def load_cloud_config(conn: Any) -> CloudSourceConfig:
 
     legacy_url = rows.get("archive_url", "").strip().rstrip("/")
     env_url = os.getenv("MINERVA_ARCHIVE_URL", "").strip().rstrip("/")
-    return CloudSourceConfig(archive_url=legacy_url or env_url)
+    resolved_url = legacy_url or env_url
+    prof = resolve_rules_for_url(resolved_url)
+    return CloudSourceConfig(
+        archive_url=resolved_url,
+        rule_profile=prof.name,
+        adapter_type=prof.adapter_type,
+        browse_prefix=prof.browse_prefix,
+        rom_info_path=prof.rom_info_path,
+        groups=list(prof.groups),
+        subdir_regex=prof.subdir_regex,
+        rom_link_regex=prof.rom_link_regex,
+    )
 
 
 def save_cloud_config(conn: Any, payload: dict[str, Any]) -> CloudSourceConfig:
-    """Validate and persist CloudSourceConfig into SQLite."""
+    """Validate and persist CloudSourceConfig into SQLite, resolving per-URL rule profile."""
     url = str(payload.get("archive_url") or "").strip().rstrip("/")
-    if url and not re.match(r"^https?://[^\s/$.?#].[^\s]*$", url, re.IGNORECASE):
-        raise ValueError("請輸入有效的 http:// 或 https:// 雲端清單網址")
+    if url and not re.match(r"^(?:https?://[^\s/$.?#].[^\s]*|magnet:\?[^\s]+)$", url, re.IGNORECASE):
+        raise ValueError("請輸入有效的 http://、https:// 或 magnet:? 雲端清單網址")
+
+    prof = resolve_rules_for_url(url, preferred_profile=str(payload.get("rule_profile") or "").strip())
 
     groups_raw = payload.get("groups")
     groups: list[str] | None = None
@@ -107,21 +112,20 @@ def save_cloud_config(conn: Any, payload: dict[str, Any]) -> CloudSourceConfig:
 
     cfg = CloudSourceConfig(
         archive_url=url,
-        adapter_type=str(payload.get("adapter_type") or "html_directory").strip()
-        or "html_directory",
-        browse_prefix=str(payload.get("browse_prefix") or "/browse/").strip()
-        or "/browse/",
-        rom_info_path=str(payload.get("rom_info_path") or "/rom?id={id}&format=json").strip()
-        or "/rom?id={id}&format=json",
-        groups=groups if groups else None,
-        subdir_regex=str(payload.get("subdir_regex") or "").strip()
-        or CloudSourceConfig.subdir_regex,
-        rom_link_regex=str(payload.get("rom_link_regex") or "").strip()
-        or CloudSourceConfig.rom_link_regex,
+        rule_profile=prof.name,
+        adapter_type=str(payload.get("adapter_type") or prof.adapter_type).strip()
+        or prof.adapter_type,
+        browse_prefix=str(payload.get("browse_prefix") or prof.browse_prefix).strip(),
+        rom_info_path=str(payload.get("rom_info_path") or prof.rom_info_path).strip(),
+        groups=groups if groups else list(prof.groups),
+        subdir_regex=str(payload.get("subdir_regex") or prof.subdir_regex).strip(),
+        rom_link_regex=str(payload.get("rom_link_regex") or prof.rom_link_regex).strip(),
     )
-    # Validate custom regexes early
-    re.compile(cfg.subdir_regex, re.IGNORECASE)
-    re.compile(cfg.rom_link_regex, re.IGNORECASE)
+    # Validate custom regexes early when provided
+    if cfg.subdir_regex:
+        re.compile(cfg.subdir_regex, re.IGNORECASE)
+    if cfg.rom_link_regex:
+        re.compile(cfg.rom_link_regex, re.IGNORECASE)
 
     if not cfg.enabled:
         conn.execute("DELETE FROM minerva_settings WHERE key IN ('archive_url', 'cloud_source_config')")

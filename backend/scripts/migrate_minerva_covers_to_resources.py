@@ -60,13 +60,13 @@ async def main() -> None:
     from sqlalchemy import or_, select, update
     from sqlalchemy.orm import joinedload
 
-    from handler import minerva_handler
+    from handler import cloud_handler
     from handler.database.base_handler import sync_session
     from handler.filesystem import fs_resource_handler
     from models.platform import Platform
     from models.rom import Rom, RomSiblingGroup
 
-    covers_dir = minerva_handler._covers_dir()
+    covers_dir = cloud_handler._covers_dir()
     print(f"[1/5] Indexing cache dir: {covers_dir}", flush=True)
 
     # Pre-index all valid image files in minerva/covers once in memory
@@ -118,11 +118,11 @@ async def main() -> None:
             seen_keys: set[str] = set()
             todo: list[tuple[int, Path]] = []
             for rid, ucov, rname, rnotags, rfsname, gid in rows:
-                parsed = minerva_handler._parse_minerva_cover_url(ucov or "")
+                parsed = cloud_handler._parse_minerva_cover_url(ucov or "")
                 if not parsed:
                     continue
                 sys_name, fname = parsed
-                stem = minerva_handler._libretro_sanitize_stem(fname)
+                stem = cloud_handler._libretro_sanitize_stem(fname)
                 cache_key = hashlib.sha1(f"v3:{sys_name}/{stem}".encode("utf-8")).hexdigest()
                 cached = cover_index.get(cache_key)
                 if cached is None:
@@ -131,7 +131,7 @@ async def main() -> None:
                     f"g:{gid}"
                     if gid is not None
                     else (
-                        minerva_handler._canonical_group_id(rname or rnotags or rfsname or "")
+                        cloud_handler._canonical_group_id(rname or rnotags or rfsname or "")
                         or cache_key
                     )
                 )
@@ -207,10 +207,10 @@ async def main() -> None:
             p_shared = 0
             try:
                 with sync_session.begin() as session:
-                    if hasattr(minerva_handler, "_regroup_platform_roms_by_title"):
-                        minerva_handler._regroup_platform_roms_by_title(session, pid)
-                if hasattr(minerva_handler, "_share_existing_covers_for_platform"):
-                    p_shared = minerva_handler._share_existing_covers_for_platform(pid)
+                    if hasattr(cloud_handler, "_regroup_platform_roms_by_title"):
+                        cloud_handler._regroup_platform_roms_by_title(session, pid)
+                if hasattr(cloud_handler, "_share_existing_covers_for_platform"):
+                    p_shared = cloud_handler._share_existing_covers_for_platform(pid)
                     shared += p_shared
             except Exception as exc:
                 print(f"  ! Regroup/share warning on platform {pid}: {exc}", flush=True)

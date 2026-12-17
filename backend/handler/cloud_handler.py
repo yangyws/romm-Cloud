@@ -1023,6 +1023,40 @@ async def sync_cloud_for_platforms(platform_ids: list[int]) -> None:
         if nk and nk not in by_norm_name:
             by_norm_name[nk] = item
 
+    _CATALOG_ALIASES: list[tuple[tuple[str, ...], str]] = [
+        (("gba", "game boy advance"), "Nintendo - Game Boy Advance"),
+        (("gbc", "game boy color"), "Nintendo - Game Boy Color"),
+        (("gb", "game boy"), "Nintendo - Game Boy"),
+        (("sfc", "snes", "super nintendo"), "Nintendo - Super Nintendo Entertainment System"),
+        (("fc", "nes", "famicom", "nintendo entertainment system"), "Nintendo - Nintendo Entertainment System"),
+        (("n64", "nintendo 64"), "Nintendo - Nintendo 64"),
+        (("3ds", "nintendo 3ds"), "Nintendo - Nintendo 3DS"),
+        (("nds", "nintendo ds"), "Nintendo - Nintendo DS"),
+        (("ngc", "gc", "gamecube", "nintendo gamecube"), "Nintendo - GameCube"),
+        (("wiiu", "wii u"), "Nintendo - Wii U"),
+        (("wii",), "Nintendo - Wii"),
+        (("psvita", "vita", "playstation vita"), "Sony - PlayStation Vita"),
+        (("psp", "playstation portable"), "Sony - PlayStation Portable"),
+        (("ps3", "playstation 3"), "Sony - PlayStation 3"),
+        (("ps2", "playstation 2"), "Sony - PlayStation 2"),
+        (("ps1", "psx", "playstation"), "Sony - PlayStation"),
+        (("md", "genesis", "mega drive", "megadrive"), "Sega - Mega Drive - Genesis"),
+        (("sms", "mastersystem", "master system"), "Sega - Master System - Mark III"),
+        (("gg", "game gear", "gamegear"), "Sega - Game Gear"),
+        (("saturn", "sega saturn"), "Sega - Saturn"),
+        (("dc", "dreamcast"), "Sega - Dreamcast"),
+        (("xbox360", "xbox 360"), "Microsoft - Xbox 360"),
+        (("xbox",), "Microsoft - Xbox"),
+        (("tg16", "pcengine", "turbografx"), "NEC - PC Engine - TurboGrafx 16"),
+        (("neo-geo-pocket-color", "ngpc", "pocket color"), "SNK - Neo Geo Pocket Color"),
+        (("neo-geo-pocket", "ngp", "neo geo pocket"), "SNK - Neo Geo Pocket"),
+        (("neogeoaes", "neogeo", "neo geo"), "SNK - Neo Geo"),
+        (("wonderswan-color", "wsc", "wonderswan color"), "Bandai - WonderSwan Color"),
+        (("wonderswan", "ws"), "Bandai - WonderSwan"),
+        (("lynx", "atari lynx"), "Atari - Lynx"),
+        (("arcade", "mame", "fbneo"), "MAME"),
+    ]
+
     seen: set[int] = set()
     for pid in platform_ids:
         if pid in seen:
@@ -1032,16 +1066,25 @@ async def sync_cloud_for_platforms(platform_ids: list[int]) -> None:
         if not paths and catalog:
             plat = db_platform_handler.get_platform(pid)
             if plat:
-                for cand in (
+                cands = [
                     plat.custom_name or "",
                     plat.name or "",
                     plat.slug or "",
                     plat.fs_slug or "",
-                ):
+                ]
+                for cand in cands:
                     matched = by_norm_name.get(_norm_key(cand))
                     if matched and matched.get("path"):
                         paths = [str(matched["path"])]
                         break
+                if not paths:
+                    low_cands = [c.lower() for c in cands if c]
+                    for keys, target_name in _CATALOG_ALIASES:
+                        if any(k == h or k in h for h in low_cands for k in keys):
+                            matched = by_norm_name.get(_norm_key(target_name))
+                            if matched and matched.get("path"):
+                                paths = [str(matched["path"])]
+                                break
         for p in paths:
             item = by_path.get(p)
             name = str(item.get("name") or "") if item else ""

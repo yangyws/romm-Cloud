@@ -254,6 +254,13 @@ async function onLogout() {
         @click="open = false"
       />
       <RMenuItem
+        v-if="canSeeScanSettings"
+        :to="{ name: ROUTES.CLOUD_CATALOG }"
+        icon="mdi-cloud-sync-outline"
+        label="雲端清單"
+        @click="open = false"
+      />
+      <RMenuItem
         v-if="canSeeConversionSettings"
         :to="{ name: ROUTES.CONVERSION_SETTINGS }"
         icon="mdi-swap-horizontal"
