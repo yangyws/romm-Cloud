@@ -63,6 +63,12 @@ const { scanning, scanningPlatforms, scanStats } = storeToRefs(scanningStore);
 const platformsStore = storePlatforms();
 const { scannablePlatforms } = storeToRefs(platformsStore);
 const platformsToScan = ref<string[]>([]);
+const scanScope = ref<"all" | "local" | "cloud">("all");
+const scanScopeOptions = [
+  { title: "全部（本地 + 雲端）", value: "all" },
+  { title: "僅本地 ROM", value: "local" },
+  { title: "僅雲端 ROM（預抓封面）", value: "cloud" },
+];
 
 // Never-scanned folders are fetched on demand.
 onMounted(() => {
@@ -184,6 +190,7 @@ function scan() {
     {
       platform_fs_slugs: platformsToScan.value,
       type: scanType.value,
+      scan_scope: scanScope.value,
       ...buildScanSourceOptions(),
     },
   ]);
@@ -302,6 +309,17 @@ function stopScan() {
             {{ t("scan.section-scan-type") }}
           </h3>
           <ScanTypeSelect v-model="scanType" :items="scanOptions" />
+          <div style="margin-top: 10px">
+            <RSelect
+              v-model="scanScope"
+              :items="scanScopeOptions"
+              item-title="title"
+              item-value="value"
+              label="掃描範圍（本地 / 雲端）"
+              prepend-inner-icon="mdi-cloud-outline"
+              hide-details
+            />
+          </div>
         </section>
       </div>
 

@@ -193,6 +193,39 @@ export function installScanLifecycle() {
     scanningStore.setScanStats(stats);
   });
 
+  useSocketEvent<{
+    platform_id: number;
+    fs_slug: string;
+    slug: string;
+    display_name: string;
+    added: number;
+    total_catalog: number;
+    bios_added: number;
+  }>("scan:cloud_platform", (cloud) => {
+    scanningStore.setScanning(true);
+    const existing = scanningStore.scanningPlatforms.find(
+      (p) => p.id === cloud.platform_id || (cloud.fs_slug && p.fs_slug === cloud.fs_slug),
+    );
+    if (existing) {
+      existing.cloud_roms_count = cloud.total_catalog;
+      existing.cloud_roms_added = cloud.added;
+      existing.new_firmware_count += cloud.bios_added;
+    } else {
+      scanningStore.scanningPlatforms.unshift({
+        id: cloud.platform_id,
+        name: cloud.display_name,
+        display_name: cloud.display_name,
+        slug: cloud.slug,
+        fs_slug: cloud.fs_slug,
+        is_identified: true,
+        roms: [],
+        new_firmware_count: cloud.bios_added,
+        cloud_roms_count: cloud.total_catalog,
+        cloud_roms_added: cloud.added,
+      });
+    }
+  });
+
   useSocketEvent<ScanStatsEvent>("scan:done", (stats) => {
     markScanEnded();
     // Apply the last ROM batch now, or its count bumps would land on the

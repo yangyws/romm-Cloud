@@ -1000,10 +1000,13 @@ def regroup_and_share_covers_for_platforms(platform_ids: list[int]) -> None:
             log.warning(f"Minerva: regroup/share failed for platform {pid}: {exc}")
 
 
-async def sync_cloud_for_platforms(platform_ids: list[int]) -> None:
-    """When cloud module is enabled, sync cloud ROMs/BIOS/zh-TW/covers for scanned platforms."""
+async def sync_cloud_for_platforms(
+    platform_ids: list[int],
+    on_platform_synced: Any = None,
+) -> list[dict[str, Any]]:
+    """When cloud module is enabled, sync cloud ROMs/BIOS/zh-TW for scanned platforms."""
     if not is_cloud_enabled() or not platform_ids:
-        return
+        return []
     from handler.database import db_platform_handler
 
     try:
@@ -1072,47 +1075,82 @@ async def sync_cloud_for_platforms(platform_ids: list[int]) -> None:
         (("msx",), "Microsoft - MSX"),
     ]
 
+    results: list[dict[str, Any]] = []
     seen: set[int] = set()
     for pid in platform_ids:
         if pid in seen:
             continue
         seen.add(pid)
+        plat = db_platform_handler.get_platform(pid)
         paths = get_synced_paths(pid)
-        if not paths and catalog:
-            plat = db_platform_handler.get_platform(pid)
-            if plat:
-                cands = [
-                    plat.custom_name or "",
-                    plat.name or "",
-                    plat.slug or "",
-                    plat.fs_slug or "",
-                ]
-                for cand in cands:
-                    matched = by_norm_name.get(_norm_key(cand))
-                    if matched and matched.get("path"):
-                        paths = [str(matched["path"])]
-                        break
-                if not paths:
-                    low_cands = [c.lower() for c in cands if c]
-                    for keys, target_name in _CATALOG_ALIASES:
-                        if any(k == h or k in h for h in low_cands for k in keys):
-                            matched = by_norm_name.get(_norm_key(target_name))
-                            if matched and matched.get("path"):
-                                paths = [str(matched["path"])]
-                                break
+        if not paths and catalog and plat:
+            cands = [
+                plat.custom_name or "",
+                plat.name or "",
+                plat.slug or "",
+                plat.fs_slug or "",
+            ]
+            for cand in cands:
+                matched = by_norm_name.get(_norm_key(cand))
+                if matched and matched.get("path"):
+                    paths = [str(matched["path"])]
+                    break
+            if not paths:
+                low_cands = [c.lower() for c in cands if c]
+                for keys, target_name in _CATALOG_ALIASES:
+                    if any(k == h or k in h for h in low_cands for k in keys):
+                        matched = by_norm_name.get(_norm_key(target_name))
+                        if matched and matched.get("path"):
+                            paths = [str(matched["path"])]
+                            break
         for p in paths:
             item = by_path.get(p)
             name = str(item.get("name") or "") if item else ""
             try:
-                await sync_catalog_to_library(
+                res = await sync_catalog_to_library(
                     platform_id=pid,
                     path=p,
                     name=name,
                 )
+                summary = {
+                    "platform_id": pid,
+                    "fs_slug": plat.fs_slug if plat else "",
+                    "slug": plat.slug if plat else "",
+                    "display_name": (plat.display_name or plat.name) if plat else str(pid),
+                    "added": int(res.get("added") or 0),
+                    "bios_added": int(res.get("bios_added") or 0),
+                    "total_catalog": int(res.get("total_catalog") or 0),
+                }
+                results.append(summary)
+                log.info(
+                    f"Cloud sync [{summary['display_name']}]: +{summary['added']} ROMs, "
+                    f"+{summary['bios_added']} BIOS (catalog: {summary['total_catalog']})"
+                )
+                if on_platform_synced is not None:
+                    await on_platform_synced(summary)
             except Exception as exc:
                 log.warning(
                     f"Minerva: cloud sync failed for platform {pid} ({p}): {exc}"
                 )
+    return results
+
+
+def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> list[Any]:
+    """Return cloud (missing_from_fs=True) ROMs for native metadata/cover scanning."""
+    from sqlalchemy import or_, select
+    from handler.database.base_handler import sync_session
+    from models.rom import Rom
+
+    with sync_session.begin() as session:
+        stmt = select(Rom).where(
+            Rom.platform_id == platform_id,
+            Rom.missing_from_fs.is_(True),
+        )
+        if not include_covered:
+            stmt = stmt.where(
+                or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == "")
+            )
+        return list(session.scalars(stmt).all())
 
 
 def start_cover_prefetch(platform_id: int) -> dict[str, Any]:

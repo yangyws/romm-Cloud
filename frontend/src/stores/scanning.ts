@@ -13,6 +13,8 @@ export interface ScanningPlatform extends Pick<
   roms: SimpleRom[];
   /** Firmware discovered by the running scan, not the platform's total. */
   new_firmware_count: number;
+  cloud_roms_count?: number;
+  cloud_roms_added?: number;
 }
 
 export default defineStore("scanning", {

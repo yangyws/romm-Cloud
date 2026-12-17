@@ -79,6 +79,13 @@ function getItemKey(item: unknown) {
     <template #header-append>
       <RTag tone="brand" size="x-small" :text="String(platform.roms.length)" />
       <RTag
+        v-if="(platform.cloud_roms_count ?? 0) > 0"
+        tone="info"
+        size="x-small"
+        prepend-icon="mdi-cloud-outline"
+        :text="`雲端 ${platform.cloud_roms_count}`"
+      />
+      <RTag
         v-if="platform.new_firmware_count > 0"
         tone="warning"
         size="x-small"

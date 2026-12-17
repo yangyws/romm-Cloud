@@ -932,8 +932,10 @@ async def _scan_selected_roms(
         async with scan_semaphore:
             # A library scan learns this from splitting the platform folder into
             # files and directories; with no listing to consult, ask the path.
-            is_flat = rom.never_has_file or await fs_rom_handler.file_exists(
-                rom.full_path
+            is_flat = (
+                rom.never_has_file
+                or rom.missing_from_fs
+                or await fs_rom_handler.file_exists(rom.full_path)
             )
             if not is_flat and not await fs_rom_handler.directory_exists(rom.full_path):
                 # A library scan never reaches an entry whose file is gone, since
@@ -1227,6 +1229,7 @@ async def scan_platforms(
     launchbox_remote_enabled: bool = True,
     platform_fs_slugs: list[str] | None = None,
     started_by_user_id: int | None = None,
+    scan_scope: str = "all",
 ) -> ScanStats:
     """Scan all the listed platforms and fetch metadata from different sources
 
@@ -1468,25 +1471,35 @@ async def scan_platforms(
                     f"Found {hl(str(len(platform_list)))} platforms in the file system"
                 )
 
-            for platform_slug in platform_list:
-                audience.reload()
-                scan_stats = await _identify_platform(
-                    platform_slug=platform_slug,
-                    scan_type=scan_type,
-                    fs_platforms=fs_platforms,
-                    roms_ids=roms_ids,
-                    metadata_sources=metadata_sources,
-                    launchbox_remote_enabled=launchbox_remote_enabled,
-                    audience=audience,
-                    scan_stats=scan_stats,
-                    scanned_rom_ids=scanned_rom_ids,
-                )
+            if scan_scope == "cloud":
+                for platform_slug in platform_list:
+                    plat = db_platforms_by_slug.get(platform_slug)
+                    if plat:
+                        await scan_stats.increment(
+                            audience=audience,
+                            scanned_platforms=1,
+                            identified_platforms=1 if plat.is_identified else 0,
+                        )
+            else:
+                for platform_slug in platform_list:
+                    audience.reload()
+                    scan_stats = await _identify_platform(
+                        platform_slug=platform_slug,
+                        scan_type=scan_type,
+                        fs_platforms=fs_platforms,
+                        roms_ids=roms_ids,
+                        metadata_sources=metadata_sources,
+                        launchbox_remote_enabled=launchbox_remote_enabled,
+                        audience=audience,
+                        scan_stats=scan_stats,
+                        scanned_rom_ids=scanned_rom_ids,
+                    )
 
-            missed_platforms = db_platform_handler.mark_missing_platforms(fs_platforms)
-            if len(missed_platforms) > 0:
-                log.warning(f"{hl('Missing')} platforms from filesystem:")
-                for p in missed_platforms:
-                    log.warning(f" - {p.slug} ({p.fs_slug})")
+                missed_platforms = db_platform_handler.mark_missing_platforms(fs_platforms)
+                if len(missed_platforms) > 0:
+                    log.warning(f"{hl('Missing')} platforms from filesystem:")
+                    for p in missed_platforms:
+                        log.warning(f" - {p.slug} ({p.fs_slug})")
 
         if MetadataSource.SS in metadata_sources:
             log_ss_scan_summary()
@@ -1522,8 +1535,55 @@ async def scan_platforms(
                 for slug in platforms_to_scan
                 if slug in db_platforms_by_slug
             ]
-            if not roms_ids and scan_type != ScanType.HASHES and cloud_handler.is_cloud_enabled():
-                await cloud_handler.sync_cloud_for_platforms(scanned_pids)
+
+            async def _on_cloud_platform(summary: dict[str, Any]) -> None:
+                await scan_stats.increment(
+                    audience=audience,
+                    total_roms=int(summary.get("total_catalog") or 0),
+                    scanned_roms=int(summary.get("total_catalog") or 0),
+                    new_roms=int(summary.get("added") or 0),
+                    scanned_firmware=int(summary.get("bios_added") or 0),
+                    new_firmware=int(summary.get("bios_added") or 0),
+                )
+                await audience.emit_stats("scan:cloud_platform", summary)
+
+            if (
+                not roms_ids
+                and scan_type != ScanType.HASHES
+                and scan_scope != "local"
+                and cloud_handler.is_cloud_enabled()
+            ):
+                await cloud_handler.sync_cloud_for_platforms(
+                    scanned_pids,
+                    on_platform_synced=_on_cloud_platform,
+                )
+
+            if not roms_ids and scan_scope == "cloud":
+                include_covered = scan_type == ScanType.COMPLETE
+                for pid in scanned_pids:
+                    plat = db_platform_handler.get_platform(pid)
+                    if not plat:
+                        continue
+                    cloud_roms = cloud_handler.get_cloud_roms_for_scan(
+                        pid, include_covered=include_covered
+                    )
+                    if not cloud_roms:
+                        continue
+                    await scan_stats.increment(
+                        audience=audience, total_roms=len(cloud_roms)
+                    )
+                    scan_stats = await _scan_selected_roms(
+                        platform=plat,
+                        roms=cloud_roms,
+                        scan_type=scan_type,
+                        roms_ids=[],
+                        metadata_sources=metadata_sources,
+                        launchbox_remote_enabled=launchbox_remote_enabled,
+                        audience=audience,
+                        scan_stats=scan_stats,
+                        scanned_rom_ids=scanned_rom_ids,
+                    )
+
             cloud_handler.regroup_and_share_covers_for_platforms(scanned_pids)
         except Exception as e:
             log.warning(f"Minerva post-scan sync/regroup skipped: {e}")
@@ -1636,6 +1696,7 @@ class ScanPayload(BaseModel):
     # If left out, the scan uses every enabled source, as a scheduled scan does.
     apis: list[MetadataSource] | None = None
     launchbox_remote_enabled: bool = True
+    scan_scope: str = "all"
 
     def scan_kwargs(self) -> dict[str, Any]:
         """The options as `scan_platforms` takes them."""
@@ -1650,6 +1711,7 @@ class ScanPayload(BaseModel):
             "roms_ids": self.roms_ids,
             "launchbox_remote_enabled": self.launchbox_remote_enabled,
             "platform_fs_slugs": self.platform_fs_slugs,
+            "scan_scope": self.scan_scope if self.scan_scope in ("all", "local", "cloud") else "all",
         }
 
 

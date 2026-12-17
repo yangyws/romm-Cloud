@@ -8,6 +8,8 @@ export function scanNeedsMetadataSource(scanType: ScanType): boolean {
   return scanType !== "quick";
 }
 
+export type ScanScope = "all" | "local" | "cloud";
+
 /** One `scan` socket event. The provider flags are optional because a
  *  per-rom file refresh sends none of them. */
 export interface ScanRequest {
@@ -17,6 +19,7 @@ export interface ScanRequest {
   roms_ids?: number[];
   apis: string[];
   launchbox_remote_enabled?: boolean;
+  scan_scope?: ScanScope;
 }
 
 /** One row of a scan-type picker; `disabled` holds the reason it can't be
