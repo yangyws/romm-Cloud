@@ -244,11 +244,36 @@ async function handleSyncAllCloud() {
             `/minerva/library/sync-platform/${row.platform_id}`,
           );
           while (data.status === "running") {
+            if (stopSyncRequested.value) {
+              row.status = "idle";
+              break;
+            }
             await new Promise((resolve) => setTimeout(resolve, 2000));
-            const res = await api.get<CloudSyncPlatformSummary>(
-              `/minerva/library/sync-platform/${row.platform_id}/status`,
-            );
-            data = res.data;
+            if (stopSyncRequested.value) {
+              row.status = "idle";
+              break;
+            }
+            let pollOk = false;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              try {
+                const res = await api.get<CloudSyncPlatformSummary>(
+                  `/minerva/library/sync-platform/${row.platform_id}/status`,
+                );
+                data = res.data;
+                pollOk = true;
+                break;
+              } catch {
+                if (attempt < 2) {
+                  await new Promise((resolve) => setTimeout(resolve, 2000));
+                }
+              }
+            }
+            if (!pollOk) {
+              throw new Error("查詢同步狀態失敗");
+            }
+          }
+          if (row.status === "idle" && stopSyncRequested.value) {
+            continue;
           }
           row.added = data.added ?? 0;
           row.bios_added = data.bios_added ?? 0;
@@ -389,8 +414,21 @@ onMounted(() => {
                 : "雲端清單同步進度"
             }}
           </span>
-          <span>
-            {{ completedSyncCount }} / {{ activeBatchTotal }}（{{ syncProgressPercent }}%）
+          <span class="r-minerva-sync__progress-actions">
+            <span>
+              {{ completedSyncCount }} / {{ activeBatchTotal }}（{{ syncProgressPercent }}%）
+            </span>
+            <RButton
+              v-if="syncingAllCloud"
+              variant="tonal"
+              color="error"
+              size="sm"
+              :disabled="stopSyncRequested"
+              @click="handleStopSync"
+            >
+              <RIcon name="mdi-pause-circle-outline" />
+              {{ stopSyncRequested ? "暫停中..." : "暫停同步" }}
+            </RButton>
           </span>
         </div>
         <div class="r-minerva-sync__progress-track">
@@ -625,8 +663,16 @@ onMounted(() => {
 .r-minerva-sync__progress-head {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 0.75rem;
   font-size: 0.85rem;
+}
+
+.r-minerva-sync__progress-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
 }
 
 .r-minerva-sync__progress-meta {
