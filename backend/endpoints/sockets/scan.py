@@ -903,6 +903,7 @@ async def _scan_selected_roms(
         scan_stats: ScanStats,
     scanned_rom_ids: set[int],
     emit_platform_stats: bool = True,
+    emit_platform_card: bool = True,
 ) -> ScanStats:
     """Scan a hand-picked set of ROMs without touching the rest of their platform.
 
@@ -914,22 +915,23 @@ async def _scan_selected_roms(
     if redis_client.get(STOP_SCAN_FLAG):
         raise ScanStoppedException()
 
-    await audience.emit_platform(
-        "scan:scanning_platform",
-        {
-            **PlatformSchema.model_validate(platform).model_dump(
-                include={
-                    "id",
-                    "name",
-                    "display_name",
-                    "slug",
-                    "fs_slug",
-                    "is_identified",
-                }
-            ),
-            "new_firmware_count": 0,
-        },
-    )
+    if emit_platform_card:
+        await audience.emit_platform(
+            "scan:scanning_platform",
+            {
+                **PlatformSchema.model_validate(platform).model_dump(
+                    include={
+                        "id",
+                        "name",
+                        "display_name",
+                        "slug",
+                        "fs_slug",
+                        "is_identified",
+                    }
+                ),
+                "new_firmware_count": 0,
+            },
+        )
 
     # Gamelist matches are served from a per-platform cache, so it has to be
     # warm before any of these ROMs is scanned. Only their entries are read.
@@ -1521,6 +1523,36 @@ async def scan_platforms(
                         scan_stats=scan_stats,
                         scanned_rom_ids=scanned_rom_ids,
                     )
+                    if scan_scope == "all" and scan_type != ScanType.HASHES:
+                        from handler import cloud_handler
+
+                        plat = db_platform_handler.get_platform_by_fs_slug(
+                            platform_slug
+                        )
+                        if plat:
+                            cloud_roms = cloud_handler.get_cloud_roms_for_scan(
+                                plat.id,
+                                include_covered=(scan_type == ScanType.COMPLETE),
+                            )
+                            if cloud_roms:
+                                cloud_scan_type = (
+                                    ScanType.PARTIAL
+                                    if scan_type == ScanType.QUICK
+                                    else scan_type
+                                )
+                                scan_stats = await _scan_selected_roms(
+                                    platform=plat,
+                                    roms=cloud_roms,
+                                    scan_type=cloud_scan_type,
+                                    roms_ids=[],
+                                    metadata_sources=metadata_sources,
+                                    launchbox_remote_enabled=launchbox_remote_enabled,
+                                    audience=audience,
+                                    scan_stats=scan_stats,
+                                    scanned_rom_ids=scanned_rom_ids,
+                                    emit_platform_stats=False,
+                                    emit_platform_card=False,
+                                )
 
                 missed_platforms = db_platform_handler.mark_missing_platforms(fs_platforms)
                 if len(missed_platforms) > 0:
@@ -1572,18 +1604,7 @@ async def scan_platforms(
                 )
                 await audience.emit_stats("scan:cloud_platform", summary)
 
-            if (
-                not roms_ids
-                and scan_type != ScanType.HASHES
-                and scan_scope == "all"
-                and cloud_handler.is_cloud_enabled()
-            ):
-                await cloud_handler.sync_cloud_for_platforms(
-                    scanned_pids,
-                    on_platform_synced=_on_cloud_platform,
-                )
-
-            if not roms_ids and scan_scope in ("cloud", "all"):
+            if not roms_ids and scan_scope == "cloud":
                 include_covered = scan_type == ScanType.COMPLETE
                 for pid in scanned_pids:
                     plat = db_platform_handler.get_platform(pid)
@@ -1607,7 +1628,8 @@ async def scan_platforms(
                         audience=audience,
                         scan_stats=scan_stats,
                         scanned_rom_ids=scanned_rom_ids,
-                        emit_platform_stats=(scan_scope == "cloud"),
+                        emit_platform_stats=True,
+                        emit_platform_card=True,
                     )
 
             cloud_handler.regroup_and_share_covers_for_platforms(scanned_pids)
