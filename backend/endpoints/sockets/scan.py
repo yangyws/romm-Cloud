@@ -1451,10 +1451,8 @@ async def scan_platforms(
             for platform_slug in platforms_to_scan:
                 plat = db_platforms_by_slug.get(platform_slug)
                 if plat:
-                    total_roms += len(
-                        cloud_handler.get_cloud_roms_for_scan(
-                            plat.id, include_covered=include_covered
-                        )
+                    total_roms += cloud_handler.count_cloud_roms_for_scan(
+                        plat.id, include_covered=include_covered
                     )
         else:
             for platform_slug in platforms_to_scan:

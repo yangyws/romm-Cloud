@@ -1478,14 +1478,14 @@ async def sync_cloud_for_platforms(
     return results
 
 
-def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> list[Any]:
-    """Return cloud (missing_from_fs=True) ROMs for native metadata/cover scanning."""
-    from sqlalchemy import or_, select
+def count_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> int:
+    """Count cloud (missing_from_fs=True) ROMs needing metadata/cover scanning."""
+    from sqlalchemy import func, or_, select
     from handler.database.base_handler import sync_session
     from models.rom import Rom
 
     with sync_session.begin() as session:
-        stmt = select(Rom).where(
+        stmt = select(func.count(Rom.id)).where(
             Rom.platform_id == platform_id,
             Rom.missing_from_fs.is_(True),
         )
@@ -1493,7 +1493,33 @@ def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> 
             stmt = stmt.where(
                 or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == "")
             )
-        return list(session.scalars(stmt).all())
+        return int(session.scalar(stmt) or 0)
+
+
+def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> list[Any]:
+    """Return cloud (missing_from_fs=True) ROMs for native metadata/cover scanning."""
+    from sqlalchemy import or_, select
+    from handler.database import db_rom_handler
+    from handler.database.base_handler import sync_session
+    from models.rom import Rom
+
+    with sync_session.begin() as session:
+        stmt = select(Rom.id).where(
+            Rom.platform_id == platform_id,
+            Rom.missing_from_fs.is_(True),
+        )
+        if not include_covered:
+            stmt = stmt.where(
+                or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == "")
+            )
+        rom_ids = [int(rid) for rid in session.scalars(stmt).all()]
+
+    if not rom_ids:
+        return []
+    roms: list[Any] = []
+    for i in range(0, len(rom_ids), 2000):
+        roms.extend(db_rom_handler.get_roms_by_ids(rom_ids[i : i + 2000]))
+    return roms
 
 
 def start_cover_prefetch(platform_id: int) -> dict[str, Any]:
