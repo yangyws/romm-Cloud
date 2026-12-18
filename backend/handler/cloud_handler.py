@@ -1178,12 +1178,31 @@ async def sync_single_platform(
         for p in paths:
             item = by_path.get(p)
             name = str(item.get("name") or "") if item else ""
+
+            def _sub_progress(
+                sub_added: int,
+                sub_bios_added: int,
+                sub_games: int,
+                sub_bios: int = 0,
+                _base_added: int = total_added,
+                _base_bios_added: int = total_bios_added,
+                _base_games: int = total_catalog,
+                _base_bios: int = total_bios_count,
+            ) -> None:
+                if on_progress is not None:
+                    on_progress(
+                        _base_added + sub_added,
+                        _base_bios_added + sub_bios_added,
+                        _base_games + sub_games,
+                        _base_bios + sub_bios,
+                    )
+
             try:
                 res = await sync_catalog_to_library(
                     platform_id=platform_id,
                     path=p,
                     name=name,
-                    on_progress=on_progress,
+                    on_progress=_sub_progress if on_progress is not None else None,
                 )
                 succeeded = True
                 total_added += int(res.get("added") or 0)
