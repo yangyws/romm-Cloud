@@ -1485,14 +1485,7 @@ async def scan_platforms(
                 )
 
             if scan_scope == "cloud":
-                for platform_slug in platform_list:
-                    plat = db_platforms_by_slug.get(platform_slug)
-                    if plat:
-                        await scan_stats.increment(
-                            audience=audience,
-                            scanned_platforms=1,
-                            identified_platforms=1 if plat.is_identified else 0,
-                        )
+                pass
             else:
                 for platform_slug in platform_list:
                     audience.reload()
@@ -1564,7 +1557,7 @@ async def scan_platforms(
             if (
                 not roms_ids
                 and scan_type != ScanType.HASHES
-                and scan_scope != "local"
+                and scan_scope == "all"
                 and cloud_handler.is_cloud_enabled()
             ):
                 await cloud_handler.sync_cloud_for_platforms(
