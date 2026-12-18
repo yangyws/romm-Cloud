@@ -1499,6 +1499,8 @@ def _cloud_cover_scan_filters(platform_id: int, include_covered: bool) -> list[A
         ~Rom.fs_name.ilike("%(dlc)%"),
         ~Rom.fs_name.ilike("%(update)%"),
         ~Rom.fs_name.ilike("%(updates)%"),
+        ~Rom.fs_name.ilike("%(program)%"),
+        ~Rom.fs_name.ilike("ctr eva%"),
     ]
     if not include_covered:
         clauses.append(or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""))
@@ -2645,6 +2647,9 @@ def _is_cloud_junk_item(item: dict[str, Any], catalog_path: str = "") -> bool:
     if "spotpass" in (catalog_path or "").lower():
         return True
     if _SPOTPASS_JUNK_RE.match(fname):
+        return True
+    fname_lower = fname.lower()
+    if "(program)" in fname_lower or fname_lower.startswith("ctr eva"):
         return True
     return False
 
