@@ -1536,8 +1536,8 @@ async def scan_platforms(
                             )
                             if cloud_roms:
                                 cloud_scan_type = (
-                                    ScanType.PARTIAL
-                                    if scan_type == ScanType.QUICK
+                                    ScanType.UNMATCHED
+                                    if scan_type in (ScanType.QUICK, ScanType.PARTIAL)
                                     else scan_type
                                 )
                                 scan_stats = await _scan_selected_roms(
@@ -1616,7 +1616,9 @@ async def scan_platforms(
                     if not cloud_roms:
                         continue
                     cloud_scan_type = (
-                        ScanType.PARTIAL if scan_type == ScanType.QUICK else scan_type
+                        ScanType.UNMATCHED
+                        if scan_type in (ScanType.QUICK, ScanType.PARTIAL)
+                        else scan_type
                     )
                     scan_stats = await _scan_selected_roms(
                         platform=plat,
