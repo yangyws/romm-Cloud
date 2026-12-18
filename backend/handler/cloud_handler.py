@@ -2023,6 +2023,7 @@ async def sync_catalog_to_library(
             pass
 
     rel_fs_path = _relative_fs_path(platform.fs_slug)
+    cloud_fs_path = f"{rel_fs_path}/__cloud__"
     fw_rel_path = fs_firmware_handler.get_firmware_fs_structure(
         platform.fs_slug, platform.slug
     )
@@ -2040,10 +2041,7 @@ async def sync_catalog_to_library(
             existing_names = set(existing_rows)
 
             existing_fw_rows = session.scalars(
-                select(Firmware.file_name).where(
-                    Firmware.platform_id == platform.id,
-                    Firmware.missing_from_fs.is_(True),
-                )
+                select(Firmware.file_name).where(Firmware.platform_id == platform.id)
             ).all()
             existing_fw_names = set(existing_fw_rows)
 
@@ -2082,7 +2080,7 @@ async def sync_catalog_to_library(
                 rom = Rom(
                     platform_id=platform.id,
                     fs_name=fname,
-                    fs_path=rel_fs_path,
+                    fs_path=cloud_fs_path,
                     fs_size_bytes=int(item["size"]),
                     missing_from_fs=True,
                     url_cover="",
