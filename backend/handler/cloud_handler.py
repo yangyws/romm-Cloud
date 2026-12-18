@@ -2032,12 +2032,18 @@ async def sync_catalog_to_library(
         skipped_count = 0
         with sync_session.begin() as session:
             existing_rows = session.scalars(
-                select(Rom.fs_name).where(Rom.platform_id == platform.id)
+                select(Rom.fs_name).where(
+                    Rom.platform_id == platform.id,
+                    Rom.missing_from_fs.is_(True),
+                )
             ).all()
             existing_names = set(existing_rows)
 
             existing_fw_rows = session.scalars(
-                select(Firmware.file_name).where(Firmware.platform_id == platform.id)
+                select(Firmware.file_name).where(
+                    Firmware.platform_id == platform.id,
+                    Firmware.missing_from_fs.is_(True),
+                )
             ).all()
             existing_fw_names = set(existing_fw_rows)
 
