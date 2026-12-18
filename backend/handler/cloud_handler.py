@@ -1558,6 +1558,14 @@ _CLOUD_JUNK_PREFIXES: tuple[str, ...] = (
     "ntr eva",
     "ds download station",
     "game boy advance video",
+    "dimm firm update",
+)
+
+_CLOUD_JUNK_SUFFIXES: tuple[str, ...] = (
+    ".partial",
+    ".part",
+    ".tmp",
+    ".crdownload",
 )
 
 
@@ -1574,6 +1582,7 @@ def _cloud_cover_scan_filters(platform_id: int, include_covered: bool) -> list[A
         ~Rom.fs_name.ilike("%(updates)%"),
         *[~Rom.fs_name.ilike(f"%{tag}%") for tag in _CLOUD_JUNK_SUBSTRINGS],
         *[~Rom.fs_name.ilike(f"{pfx}%") for pfx in _CLOUD_JUNK_PREFIXES],
+        *[~Rom.fs_name.ilike(f"%{sfx}") for sfx in _CLOUD_JUNK_SUFFIXES],
     ]
     if not include_covered:
         clauses.append(or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""))
@@ -1594,23 +1603,29 @@ def count_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -
 
 
 _PATH_JUNK_SQL_FILTER = " OR ".join(
-    ["lower(file_path) LIKE '%videonow%'"]
-    + [f"lower(file_path) LIKE '%/{folder}/%'" for folder in sorted(_CLOUD_JUNK_FOLDERS)]
+    ["lower(f.file_path) LIKE '%videonow%'", "lower(t.name) LIKE '%videonow%'"]
+    + [f"lower(f.file_path) LIKE '%/{folder}/%'" for folder in sorted(_CLOUD_JUNK_FOLDERS)]
 )
 
 
 def _get_cached_path_junk_names() -> list[str]:
-    """Return file_names in local Minerva torrent_files cache whose file_path is junk."""
+    """Return file_names in local Minerva torrent_files cache whose path or torrent is junk."""
     try:
         with _get_conn() as conn:
             rows = conn.execute(
-                f"SELECT file_name, file_path FROM torrent_files WHERE {_PATH_JUNK_SQL_FILTER}"
+                f"SELECT f.file_name, f.file_path, t.name "
+                f"FROM torrent_files f LEFT JOIN torrents t ON t.id = f.torrent_id "
+                f"WHERE {_PATH_JUNK_SQL_FILTER}"
             ).fetchall()
         return list(
             {
                 str(r[0]).strip()
                 for r in rows
-                if r[0] and _is_cloud_junk_item({"file_name": r[0], "file_path": r[1]})
+                if r[0]
+                and _is_cloud_junk_item(
+                    {"file_name": r[0], "file_path": r[1]},
+                    catalog_path=str(r[2] or ""),
+                )
             }
         )
     except Exception:
@@ -1633,6 +1648,7 @@ def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> 
                 or_(
                     *[Rom.fs_name.ilike(f"%{tag}%") for tag in _CLOUD_JUNK_SUBSTRINGS],
                     *[Rom.fs_name.ilike(f"{pfx}%") for pfx in _CLOUD_JUNK_PREFIXES],
+                    *[Rom.fs_name.ilike(f"%{sfx}") for sfx in _CLOUD_JUNK_SUFFIXES],
                 ),
             )
         )
@@ -2768,6 +2784,8 @@ def _is_cloud_junk_item(item: dict[str, Any], catalog_path: str = "") -> bool:
     if any(tag in fname_lower for tag in _CLOUD_JUNK_SUBSTRINGS):
         return True
     if fname_lower.startswith(_CLOUD_JUNK_PREFIXES):
+        return True
+    if fname_lower.endswith(_CLOUD_JUNK_SUFFIXES):
         return True
     fpath = str(item.get("file_path") or "").replace("\\", "/").lower()
     if "videonow" in fpath or "videonow" in (catalog_path or "").lower():
