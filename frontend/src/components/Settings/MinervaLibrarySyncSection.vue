@@ -335,7 +335,6 @@ async function handleSyncAllCloud() {
                 row.bios_added = data.bios_added ?? row.bios_added;
                 row.total_catalog = data.total_catalog ?? row.total_catalog;
                 row.total_bios = data.total_bios ?? row.total_bios ?? 0;
-                row.cloud_rom_count = baseCloudCount + (row.added || 0);
                 pollOk = true;
                 break;
               } catch {
