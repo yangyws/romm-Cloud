@@ -469,7 +469,6 @@ onMounted(() => {
         variant="flat"
         color="primary"
         size="sm"
-        :loading="syncingAllCloud"
         :disabled="syncingAllCloud || selectedSyncCount === 0"
         @click="handleSyncAllCloud"
       >
@@ -622,14 +621,17 @@ onMounted(() => {
               <template v-if="r.status === 'idle'">待同步</template>
               <template v-else-if="r.status === 'pending'">等待中</template>
               <template v-else-if="r.status === 'running'">
-                <template v-if="r.total_catalog > 0 || (r.total_bios || 0) > 0">
-                  同步中：共 {{ r.total_catalog.toLocaleString() }} 筆遊戲<template
-                    v-if="(r.total_bios || 0) > 0"
-                  >
-                    、{{ (r.total_bios || 0).toLocaleString() }} 筆 BIOS</template
-                  >（已處理 +{{ r.added.toLocaleString() }}）
-                </template>
-                <template v-else>同步中（讀取清單中...）</template>
+                <span class="r-minerva-sync__running-text">
+                  <RIcon name="mdi-loading" class="r-minerva-sync__spin" />
+                  <template v-if="r.total_catalog > 0 || (r.total_bios || 0) > 0">
+                    同步中：共 {{ r.total_catalog.toLocaleString() }} 筆遊戲<template
+                      v-if="(r.total_bios || 0) > 0"
+                    >
+                      、{{ (r.total_bios || 0).toLocaleString() }} 筆 BIOS</template
+                    >（已處理 +{{ r.added.toLocaleString() }}）
+                  </template>
+                  <template v-else>同步中（讀取清單中...）</template>
+                </span>
               </template>
               <template v-else-if="r.status === 'paused'">已暫停</template>
               <template v-else-if="r.status === 'ok'">
@@ -950,5 +952,24 @@ onMounted(() => {
 .r-minerva-sync__status-detail {
   font-size: 0.8rem;
   text-align: right;
+}
+
+.r-minerva-sync__running-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.r-minerva-sync__spin {
+  animation: r-minerva-spin 1s linear infinite;
+}
+
+@keyframes r-minerva-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>
