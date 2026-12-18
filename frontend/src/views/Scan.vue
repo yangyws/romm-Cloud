@@ -63,7 +63,20 @@ const { scanning, scanningPlatforms, scanStats } = storeToRefs(scanningStore);
 const platformsStore = storePlatforms();
 const { scannablePlatforms } = storeToRefs(platformsStore);
 const platformsToScan = ref<string[]>([]);
-const scanScope = ref<"all" | "local" | "cloud">("all");
+const SAVED_SCAN_SCOPE =
+  typeof localStorage !== "undefined"
+    ? localStorage.getItem("romm_scan_scope")
+    : null;
+const scanScope = ref<"all" | "local" | "cloud">(
+  SAVED_SCAN_SCOPE === "local" || SAVED_SCAN_SCOPE === "cloud"
+    ? SAVED_SCAN_SCOPE
+    : "all",
+);
+watch(scanScope, (val) => {
+  if (typeof localStorage !== "undefined") {
+    localStorage.setItem("romm_scan_scope", val);
+  }
+});
 const scanScopeOptions = [
   { title: "全部（本地 + 雲端）", value: "all" },
   { title: "僅本地 ROM", value: "local" },
