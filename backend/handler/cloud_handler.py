@@ -1500,7 +1500,15 @@ def _cloud_cover_scan_filters(platform_id: int, include_covered: bool) -> list[A
         ~Rom.fs_name.ilike("%(update)%"),
         ~Rom.fs_name.ilike("%(updates)%"),
         ~Rom.fs_name.ilike("%(program)%"),
+        ~Rom.fs_name.ilike("%(test program)%"),
+        ~Rom.fs_name.ilike("%(diagnostic)%"),
+        ~Rom.fs_name.ilike("%[diagnostic]%"),
+        ~Rom.fs_name.ilike("%(debug)%"),
+        ~Rom.fs_name.ilike("%(utility)%"),
+        ~Rom.fs_name.ilike("%(sdk)%"),
         ~Rom.fs_name.ilike("ctr eva%"),
+        ~Rom.fs_name.ilike("twl eva%"),
+        ~Rom.fs_name.ilike("ntr eva%"),
     ]
     if not include_covered:
         clauses.append(or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""))
@@ -1522,12 +1530,30 @@ def count_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -
 
 def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> list[Any]:
     """Return cloud (missing_from_fs=True) ROMs for native metadata/cover scanning."""
-    from sqlalchemy import select
+    from sqlalchemy import delete, or_, select
     from handler.database import db_rom_handler
     from handler.database.base_handler import sync_session
     from models.rom import Rom
 
     with sync_session.begin() as session:
+        session.execute(
+            delete(Rom).where(
+                Rom.platform_id == platform_id,
+                Rom.missing_from_fs.is_(True),
+                or_(
+                    Rom.fs_name.ilike("%(program)%"),
+                    Rom.fs_name.ilike("%(test program)%"),
+                    Rom.fs_name.ilike("%(diagnostic)%"),
+                    Rom.fs_name.ilike("%[diagnostic]%"),
+                    Rom.fs_name.ilike("%(debug)%"),
+                    Rom.fs_name.ilike("%(utility)%"),
+                    Rom.fs_name.ilike("%(sdk)%"),
+                    Rom.fs_name.ilike("ctr eva%"),
+                    Rom.fs_name.ilike("twl eva%"),
+                    Rom.fs_name.ilike("ntr eva%"),
+                ),
+            )
+        )
         stmt = select(Rom.id).where(
             *_cloud_cover_scan_filters(platform_id, include_covered)
         )
@@ -2649,7 +2675,20 @@ def _is_cloud_junk_item(item: dict[str, Any], catalog_path: str = "") -> bool:
     if _SPOTPASS_JUNK_RE.match(fname):
         return True
     fname_lower = fname.lower()
-    if "(program)" in fname_lower or fname_lower.startswith("ctr eva"):
+    if any(
+        tag in fname_lower
+        for tag in (
+            "(program)",
+            "(test program)",
+            "(diagnostic)",
+            "[diagnostic]",
+            "(debug)",
+            "(utility)",
+            "(sdk)",
+        )
+    ):
+        return True
+    if fname_lower.startswith(("ctr eva", "twl eva", "ntr eva")):
         return True
     return False
 
