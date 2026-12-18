@@ -900,8 +900,9 @@ async def _scan_selected_roms(
     metadata_sources: list[str],
     launchbox_remote_enabled: bool,
     audience: ScanAudience,
-    scan_stats: ScanStats,
+        scan_stats: ScanStats,
     scanned_rom_ids: set[int],
+    emit_platform_stats: bool = True,
 ) -> ScanStats:
     """Scan a hand-picked set of ROMs without touching the rest of their platform.
 
@@ -937,11 +938,12 @@ async def _scan_selected_roms(
             platform, fs_names=[rom.fs_name for rom in roms]
         )
 
-    await scan_stats.increment(
-        audience=audience,
-        scanned_platforms=1,
-        identified_platforms=1 if platform.is_identified else 0,
-    )
+    if emit_platform_stats:
+        await scan_stats.increment(
+            audience=audience,
+            scanned_platforms=1,
+            identified_platforms=1 if platform.is_identified else 0,
+        )
 
     scan_semaphore = asyncio.Semaphore(SCAN_WORKERS)
 
@@ -1444,7 +1446,15 @@ async def scan_platforms(
 
         total_platforms = len(platforms_to_scan)
         total_roms = 0
-        if scan_scope == "cloud":
+        if scan_scope != "cloud":
+            for platform_slug in platforms_to_scan:
+                try:
+                    total_roms += await fs_rom_handler.count_roms(
+                        Platform(fs_slug=platform_slug)
+                    )
+                except RomsNotFoundException as e:
+                    log.error(e)
+        if scan_scope != "local":
             from handler import cloud_handler
 
             include_covered = scan_type == ScanType.COMPLETE
@@ -1454,14 +1464,6 @@ async def scan_platforms(
                     total_roms += cloud_handler.count_cloud_roms_for_scan(
                         plat.id, include_covered=include_covered
                     )
-        else:
-            for platform_slug in platforms_to_scan:
-                try:
-                    total_roms += await fs_rom_handler.count_roms(
-                        Platform(fs_slug=platform_slug)
-                    )
-                except RomsNotFoundException as e:
-                    log.error(e)
 
     await scan_stats.update(
         audience=audience,
@@ -1562,11 +1564,8 @@ async def scan_platforms(
             ]
 
             async def _on_cloud_platform(summary: dict[str, Any]) -> None:
-                total_cat = int(summary.get("total_catalog") or 0)
                 await scan_stats.increment(
                     audience=audience,
-                    total_roms=total_cat,
-                    scanned_roms=0 if scan_scope == "cloud" else total_cat,
                     new_roms=int(summary.get("added") or 0),
                     scanned_firmware=int(summary.get("bios_added") or 0),
                     new_firmware=int(summary.get("bios_added") or 0),
@@ -1584,7 +1583,7 @@ async def scan_platforms(
                     on_platform_synced=_on_cloud_platform,
                 )
 
-            if not roms_ids and scan_scope == "cloud":
+            if not roms_ids and scan_scope in ("cloud", "all"):
                 include_covered = scan_type == ScanType.COMPLETE
                 for pid in scanned_pids:
                     plat = db_platform_handler.get_platform(pid)
@@ -1608,6 +1607,7 @@ async def scan_platforms(
                         audience=audience,
                         scan_stats=scan_stats,
                         scanned_rom_ids=scanned_rom_ids,
+                        emit_platform_stats=(scan_scope == "cloud"),
                     )
 
             cloud_handler.regroup_and_share_covers_for_platforms(scanned_pids)
