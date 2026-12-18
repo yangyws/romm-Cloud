@@ -931,6 +931,7 @@ async def _scan_selected_roms(
                 ),
                 "new_firmware_count": 0,
             },
+            platform.id,
         )
 
     # Gamelist matches are served from a per-platform cache, so it has to be
