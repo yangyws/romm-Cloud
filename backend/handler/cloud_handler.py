@@ -2097,6 +2097,14 @@ async def sync_catalog_to_library(
         offset=0,
     )
     items = search_res["items"]
+    junk_names: set[str] = set()
+    filtered_items: list[dict[str, Any]] = []
+    for item in items:
+        if _is_cloud_junk_item(item, path):
+            junk_names.add(str(item.get("file_name") or ""))
+        else:
+            filtered_items.append(item)
+    items = filtered_items
     bios_total = sum(
         1
         for item in items
@@ -2119,6 +2127,18 @@ async def sync_catalog_to_library(
         bios_count = 0
         skipped_count = 0
         with sync_session.begin() as session:
+            if junk_names:
+                from sqlalchemy import delete
+
+                junk_list = list(junk_names)
+                for ji in range(0, len(junk_list), 500):
+                    session.execute(
+                        delete(Rom).where(
+                            Rom.platform_id == platform.id,
+                            Rom.missing_from_fs.is_(True),
+                            Rom.fs_name.in_(junk_list[ji : ji + 500]),
+                        )
+                    )
             existing_rows = session.scalars(
                 select(Rom.fs_name).where(
                     Rom.platform_id == platform.id,
@@ -2585,6 +2605,23 @@ def _get_known_bios_index() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
         log.warning(f"Minerva: failed to load known_bios_files.json: {exc}")
     _KNOWN_BIOS_INDEX_CACHE = (by_name, by_stem)
     return _KNOWN_BIOS_INDEX_CACHE
+
+
+_SPOTPASS_JUNK_RE = re.compile(
+    r"^([0-9A-Za-z]{16})\s*\(World\)\s*\(\1\)\.[0-9A-Za-z]+$"
+)
+
+
+def _is_cloud_junk_item(item: dict[str, Any], catalog_path: str = "") -> bool:
+    """Filter out non-game system telemetry/SpotPass dumps (e.g. 16-char hash IDs)."""
+    fname = str(item.get("file_name") or "").strip()
+    if not fname:
+        return True
+    if "spotpass" in (catalog_path or "").lower():
+        return True
+    if _SPOTPASS_JUNK_RE.match(fname):
+        return True
+    return False
 
 
 def _is_cloud_bios_item(
