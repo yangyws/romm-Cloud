@@ -1518,6 +1518,24 @@ _CLOUD_JUNK_SUBSTRINGS: tuple[str, ...] = (
     "(audio cd)",
     "(photo cd)",
     "(episode ",
+    "(action replay)",
+    "(gameshark)",
+    "(codebreaker)",
+    "(xploder)",
+    "(data disc)",
+    "(install disc)",
+    "(setup)",
+    "(karaoke)",
+    "(wallpaper)",
+    "(theme)",
+    "(themes)",
+    "(e-reader)",
+    "(mechanical)",
+    "(slot)",
+    "(pachinko)",
+    "(pachislot)",
+    "(medal)",
+    "(redemption)",
 )
 
 _CLOUD_JUNK_FOLDERS: frozenset[str] = frozenset({
@@ -1538,6 +1556,7 @@ _CLOUD_JUNK_PREFIXES: tuple[str, ...] = (
     "ctr eva",
     "twl eva",
     "ntr eva",
+    "ds download station",
 )
 
 
