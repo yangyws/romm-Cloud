@@ -13,6 +13,7 @@ type PlatformSyncStatus =
   | "idle"
   | "pending"
   | "running"
+  | "paused"
   | "ok"
   | "no_match"
   | "error";
@@ -99,6 +100,10 @@ const noMatchSyncCount = computed(
 
 const errorSyncCount = computed(
   () => syncResults.value.filter((r) => r.status === "error").length,
+);
+
+const pausedSyncCount = computed(
+  () => syncResults.value.filter((r) => r.status === "paused").length,
 );
 
 function mergePlatformsIntoRows(
@@ -264,7 +269,14 @@ async function saveCloudConfig() {
 }
 
 function handleStopSync() {
-  stopSyncRequested.value = true;
+  stopSyncRequested.value = !stopSyncRequested.value;
+}
+
+function handleResumePausedSync() {
+  for (const r of syncResults.value) {
+    r.selected = r.status === "paused";
+  }
+  void handleSyncAllCloud();
 }
 
 async function handleSyncAllCloud() {
@@ -300,12 +312,12 @@ async function handleSyncAllCloud() {
           );
           while (data.status === "running") {
             if (stopSyncRequested.value) {
-              row.status = "idle";
+              row.status = "paused";
               break;
             }
-            await new Promise((resolve) => setTimeout(resolve, 2000));
+            await new Promise((resolve) => setTimeout(resolve, 1000));
             if (stopSyncRequested.value) {
-              row.status = "idle";
+              row.status = "paused";
               break;
             }
             let pollOk = false;
@@ -330,7 +342,7 @@ async function handleSyncAllCloud() {
               throw new Error("查詢同步狀態失敗");
             }
           }
-          if (row.status === "idle" && stopSyncRequested.value) {
+          if (row.status === "paused" && stopSyncRequested.value) {
             continue;
           }
           row.added = data.added ?? 0;
@@ -352,8 +364,8 @@ async function handleSyncAllCloud() {
     currentSyncPlatform.value = "";
     if (stopSyncRequested.value) {
       for (const row of queue) {
-        if (row.status === "pending") {
-          row.status = "idle";
+        if (row.status === "pending" || row.status === "running") {
+          row.status = "paused";
         }
       }
     }
@@ -463,13 +475,28 @@ onMounted(() => {
       <RButton
         v-if="cloudEnabled && syncingAllCloud"
         variant="tonal"
-        color="error"
+        :color="stopSyncRequested ? 'primary' : 'error'"
         size="sm"
-        :disabled="stopSyncRequested"
         @click="handleStopSync"
       >
-        <RIcon name="mdi-pause-circle-outline" />
-        {{ stopSyncRequested ? "正在暫停（等待進行中完成）..." : "暫停同步" }}
+        <RIcon
+          :name="
+            stopSyncRequested
+              ? 'mdi-play-circle-outline'
+              : 'mdi-pause-circle-outline'
+          "
+        />
+        {{ stopSyncRequested ? "取消暫停" : "暫停同步" }}
+      </RButton>
+      <RButton
+        v-else-if="cloudEnabled && pausedSyncCount > 0"
+        variant="flat"
+        color="primary"
+        size="sm"
+        @click="handleResumePausedSync"
+      >
+        <RIcon name="mdi-play-circle-outline" />
+        繼續同步（{{ pausedSyncCount }}）
       </RButton>
     </div>
 
@@ -490,13 +517,28 @@ onMounted(() => {
             <RButton
               v-if="syncingAllCloud"
               variant="tonal"
-              color="error"
+              :color="stopSyncRequested ? 'primary' : 'error'"
               size="sm"
-              :disabled="stopSyncRequested"
               @click="handleStopSync"
             >
-              <RIcon name="mdi-pause-circle-outline" />
-              {{ stopSyncRequested ? "暫停中..." : "暫停同步" }}
+              <RIcon
+                :name="
+                  stopSyncRequested
+                    ? 'mdi-play-circle-outline'
+                    : 'mdi-pause-circle-outline'
+                "
+              />
+              {{ stopSyncRequested ? "取消暫停" : "暫停同步" }}
+            </RButton>
+            <RButton
+              v-else-if="pausedSyncCount > 0"
+              variant="flat"
+              color="primary"
+              size="sm"
+              @click="handleResumePausedSync"
+            >
+              <RIcon name="mdi-play-circle-outline" />
+              繼續同步（{{ pausedSyncCount }}）
             </RButton>
           </span>
         </div>
@@ -579,6 +621,7 @@ onMounted(() => {
                 </template>
                 <template v-else>同步中（讀取清單中...）</template>
               </template>
+              <template v-else-if="r.status === 'paused'">已暫停</template>
               <template v-else-if="r.status === 'ok'">
                 完成：共 {{ r.total_catalog.toLocaleString() }} 筆（+{{
                   r.added.toLocaleString()
