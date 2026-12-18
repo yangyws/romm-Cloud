@@ -1630,6 +1630,10 @@ async def scan_platforms(
                 for pid in scanned_pids:
                     plat = db_platform_handler.get_platform(pid)
                     if not plat:
+                        await scan_stats.increment(
+                            audience=audience,
+                            scanned_platforms=1,
+                        )
                         continue
                     cloud_roms = cloud_handler.get_cloud_roms_for_scan(
                         pid, include_covered=include_covered
@@ -1638,6 +1642,10 @@ async def scan_platforms(
                         f"pid={pid} ({plat.fs_slug}) cloud_roms={len(cloud_roms)}"
                     )
                     if not cloud_roms:
+                        await scan_stats.increment(
+                            audience=audience,
+                            scanned_platforms=1,
+                        )
                         continue
                     cloud_scan_type = (
                         ScanType.UNMATCHED
