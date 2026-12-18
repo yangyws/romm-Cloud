@@ -994,6 +994,7 @@ async def _scan_selected_roms(
         for result, rom in zip(results, chunk, strict=False):
             if isinstance(result, Exception):
                 log.error(f"Error scanning ROM {rom.fs_name}: {result}")
+                await scan_stats.increment(audience=audience, scanned_roms=1)
                 try:
                     from handler import cloud_handler
                     cloud_handler.scan_debug_log(
