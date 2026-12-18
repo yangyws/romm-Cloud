@@ -1999,7 +1999,7 @@ async def sync_catalog_to_library(
 
             batch: list[Rom] = []
             fw_batch: list[Firmware] = []
-            for item in items:
+            for idx, item in enumerate(items, 1):
                 fname = item["file_name"]
                 if _is_cloud_bios_item(item, platform.slug, platform.fs_slug):
                     skipped_count += 1
@@ -2021,6 +2021,11 @@ async def sync_catalog_to_library(
                     continue
                 if fname in existing_names:
                     skipped_count += 1
+                    if idx % 100 == 0 and on_progress is not None:
+                        try:
+                            on_progress(added_count, bios_count, len(items))
+                        except Exception:
+                            pass
                     continue
                 existing_names.add(fname)
 
@@ -2038,7 +2043,7 @@ async def sync_catalog_to_library(
                 batch.append(rom)
                 added_count += 1
 
-                if len(batch) >= 500:
+                if len(batch) >= 100:
                     session.add_all(batch)
                     session.flush()
                     batch.clear()
