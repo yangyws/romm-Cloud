@@ -309,6 +309,7 @@ async function handleSyncAllCloud() {
         const row = queue[idx];
         if (!row) break;
         row.status = "running";
+        const baseCloudCount = row.cloud_rom_count;
         try {
           let { data } = await api.post<CloudSyncPlatformSummary>(
             `/minerva/library/sync-platform/${row.platform_id}`,
@@ -334,6 +335,7 @@ async function handleSyncAllCloud() {
                 row.bios_added = data.bios_added ?? row.bios_added;
                 row.total_catalog = data.total_catalog ?? row.total_catalog;
                 row.total_bios = data.total_bios ?? row.total_bios ?? 0;
+                row.cloud_rom_count = baseCloudCount + (row.added || 0);
                 pollOk = true;
                 break;
               } catch {
@@ -353,6 +355,7 @@ async function handleSyncAllCloud() {
           row.bios_added = data.bios_added ?? 0;
           row.total_catalog = data.total_catalog ?? 0;
           row.total_bios = data.total_bios ?? 0;
+          row.cloud_rom_count = baseCloudCount + (row.added || 0);
           row.status = data.status || "ok";
           row.error = data.error ?? null;
         } catch (err: unknown) {
