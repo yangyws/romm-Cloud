@@ -1325,6 +1325,25 @@ def list_sync_jobs() -> list[dict[str, Any]]:
     return out
 
 
+def get_cloud_rom_counts_by_platform() -> dict[int, int]:
+    """Return count of cloud ROMs (missing_from_fs=True) per platform_id."""
+    from sqlalchemy import func, select
+    from handler.database.base_handler import sync_session
+    from models.rom import Rom
+
+    counts: dict[int, int] = {}
+    with sync_session.begin() as session:
+        rows = session.execute(
+            select(Rom.platform_id, func.count(Rom.id))
+            .where(Rom.missing_from_fs.is_(True))
+            .group_by(Rom.platform_id)
+        ).all()
+        for pid, cnt in rows:
+            if pid is not None:
+                counts[int(pid)] = int(cnt or 0)
+    return counts
+
+
 def clear_sync_jobs() -> int:
     """Clear persisted sync job status history without touching library ROMs."""
     with _get_conn() as conn:

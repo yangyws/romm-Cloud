@@ -20,7 +20,7 @@ type PlatformSyncStatus =
 interface CloudSyncPlatformSummary {
   platform_id: number;
   display_name: string;
-  rom_count: number;
+  cloud_rom_count: number;
   selected: boolean;
   added: number;
   bios_added: number;
@@ -115,7 +115,7 @@ function mergePlatformsIntoRows(
     return {
       platform_id: p.id,
       display_name: p.display_name || p.name || p.slug,
-      rom_count: p.rom_count ?? 0,
+      cloud_rom_count: prev ? prev.cloud_rom_count : 0,
       selected: prev ? prev.selected : true,
       added: prev ? prev.added : 0,
       bios_added: prev ? prev.bios_added : 0,
@@ -128,11 +128,17 @@ function mergePlatformsIntoRows(
 
 async function loadSyncJobsHistory() {
   try {
-    const { data } = await api.get<{ jobs: CloudSyncPlatformSummary[] }>(
-      "/minerva/library/sync-jobs",
-    );
+    const { data } = await api.get<{
+      jobs: CloudSyncPlatformSummary[];
+      cloud_counts?: Record<string, number>;
+    }>("/minerva/library/sync-jobs");
     const byId = new Map((data.jobs ?? []).map((j) => [j.platform_id, j]));
+    const cloudCounts = data.cloud_counts ?? {};
     for (const r of syncResults.value) {
+      const cnt = cloudCounts[String(r.platform_id)];
+      if (typeof cnt === "number") {
+        r.cloud_rom_count = cnt;
+      }
       const saved = byId.get(r.platform_id);
       if (!saved) continue;
       if (
@@ -559,7 +565,7 @@ onMounted(() => {
               />
               <span class="r-minerva-sync__status-name">{{ r.display_name }}</span>
               <span class="r-minerva-sync__status-count">
-                （現有 {{ r.rom_count.toLocaleString() }}）
+                （雲端 {{ r.cloud_rom_count.toLocaleString() }}）
               </span>
             </span>
             <span class="r-minerva-sync__status-detail">

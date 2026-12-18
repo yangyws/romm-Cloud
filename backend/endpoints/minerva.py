@@ -354,9 +354,12 @@ async def get_sync_single_platform_status_from_minerva(request: Request, platfor
 @protected_route(router.get, "/library/sync-jobs", [Scope.PLATFORMS_READ])
 async def list_sync_jobs_from_minerva(request: Request):
     try:
-        return {"jobs": cloud_handler.list_sync_jobs()}
+        return {
+            "jobs": cloud_handler.list_sync_jobs(),
+            "cloud_counts": cloud_handler.get_cloud_rom_counts_by_platform(),
+        }
     except Exception:
-        return {"jobs": []}
+        return {"jobs": [], "cloud_counts": {}}
 
 
 @protected_route(router.delete, "/library/sync-jobs", [Scope.PLATFORMS_WRITE])
