@@ -673,8 +673,8 @@ async def _identify_rom(
     embed_title_ids = cnfg.EMBED_SWITCH_TITLE_IDS
 
     newly_added: bool = rom is None
-    # Only an existing entry can lack a file by design; a new one came off disk.
-    has_no_file = rom is not None and rom.never_has_file
+    # Only an existing entry can lack a file by design (or be a cloud-only ROM).
+    has_no_file = rom is not None and (rom.never_has_file or rom.missing_from_fs)
     reassociated: bool = False
     files_built: bool = False
 
@@ -1595,10 +1595,13 @@ async def scan_platforms(
                     )
                     if not cloud_roms:
                         continue
+                    cloud_scan_type = (
+                        ScanType.PARTIAL if scan_type == ScanType.QUICK else scan_type
+                    )
                     scan_stats = await _scan_selected_roms(
                         platform=plat,
                         roms=cloud_roms,
-                        scan_type=scan_type,
+                        scan_type=cloud_scan_type,
                         roms_ids=[],
                         metadata_sources=metadata_sources,
                         launchbox_remote_enabled=launchbox_remote_enabled,
