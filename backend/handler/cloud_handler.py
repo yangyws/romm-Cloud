@@ -1488,40 +1488,47 @@ def scan_debug_log(msg: str) -> None:
         pass
 
 
+def _cloud_cover_scan_filters(platform_id: int, include_covered: bool) -> list[Any]:
+    """Shared WHERE clauses for cloud cover scanning (excludes DLC/Update packages)."""
+    from sqlalchemy import or_
+    from models.rom import Rom
+
+    clauses: list[Any] = [
+        Rom.platform_id == platform_id,
+        Rom.missing_from_fs.is_(True),
+        ~Rom.fs_name.ilike("%(dlc)%"),
+        ~Rom.fs_name.ilike("%(update)%"),
+        ~Rom.fs_name.ilike("%(updates)%"),
+    ]
+    if not include_covered:
+        clauses.append(or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""))
+    return clauses
+
+
 def count_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> int:
     """Count cloud (missing_from_fs=True) ROMs needing metadata/cover scanning."""
-    from sqlalchemy import func, or_, select
+    from sqlalchemy import func, select
     from handler.database.base_handler import sync_session
     from models.rom import Rom
 
     with sync_session.begin() as session:
         stmt = select(func.count(Rom.id)).where(
-            Rom.platform_id == platform_id,
-            Rom.missing_from_fs.is_(True),
+            *_cloud_cover_scan_filters(platform_id, include_covered)
         )
-        if not include_covered:
-            stmt = stmt.where(
-                or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == "")
-            )
         return int(session.scalar(stmt) or 0)
 
 
 def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> list[Any]:
     """Return cloud (missing_from_fs=True) ROMs for native metadata/cover scanning."""
-    from sqlalchemy import or_, select
+    from sqlalchemy import select
     from handler.database import db_rom_handler
     from handler.database.base_handler import sync_session
     from models.rom import Rom
 
     with sync_session.begin() as session:
         stmt = select(Rom.id).where(
-            Rom.platform_id == platform_id,
-            Rom.missing_from_fs.is_(True),
+            *_cloud_cover_scan_filters(platform_id, include_covered)
         )
-        if not include_covered:
-            stmt = stmt.where(
-                or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == "")
-            )
         rom_ids = [int(rid) for rid in session.scalars(stmt).all()]
 
     if not rom_ids:
