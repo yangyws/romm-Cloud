@@ -627,7 +627,7 @@ onMounted(() => {
                       v-if="(r.total_bios || 0) > 0"
                     >
                       、{{ (r.total_bios || 0).toLocaleString() }} 筆 BIOS</template
-                    >（已處理 +{{ r.added.toLocaleString() }}）
+                    >（+{{ r.added.toLocaleString() }} ROM）
                   </template>
                   <template v-else>同步中（讀取清單中...）</template>
                 </span>
