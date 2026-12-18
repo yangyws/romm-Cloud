@@ -1593,6 +1593,8 @@ def _load_cloud_exclude_rules() -> dict[str, tuple[str, ...]]:
         "suffixes": list(_CLOUD_JUNK_SUFFIXES),
         "folders": sorted(_CLOUD_JUNK_FOLDERS),
         "torrent_keywords": list(_CLOUD_JUNK_TORRENT_KEYWORDS),
+        "cover_skip_prefixes": [],
+        "cover_skip_substrings": [],
     }
     rules_path = _minerva_base() / "cloud_exclude_rules.json"
     data: dict[str, Any] = {}
@@ -1617,6 +1619,8 @@ def _load_cloud_exclude_rules() -> dict[str, tuple[str, ...]]:
         "torrent_keywords": _merge_rule_list(
             _CLOUD_JUNK_TORRENT_KEYWORDS, data.get("torrent_keywords")
         ),
+        "cover_skip_prefixes": _merge_rule_list((), data.get("cover_skip_prefixes")),
+        "cover_skip_substrings": _merge_rule_list((), data.get("cover_skip_substrings")),
     }
 
 
@@ -1639,6 +1643,8 @@ def _cloud_cover_scan_filters(
         *[~Rom.fs_name.ilike(f"%{tag}%") for tag in active_rules["substrings"]],
         *[~Rom.fs_name.ilike(f"{pfx}%") for pfx in active_rules["prefixes"]],
         *[~Rom.fs_name.ilike(f"%{sfx}") for sfx in active_rules["suffixes"]],
+        *[~Rom.fs_name.ilike(f"{pfx}%") for pfx in active_rules["cover_skip_prefixes"]],
+        *[~Rom.fs_name.ilike(f"%{tag}%") for tag in active_rules["cover_skip_substrings"]],
     ]
     if not include_covered:
         clauses.append(or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""))
