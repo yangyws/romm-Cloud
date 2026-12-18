@@ -1568,21 +1568,77 @@ _CLOUD_JUNK_SUFFIXES: tuple[str, ...] = (
     ".crdownload",
 )
 
+_CLOUD_JUNK_TORRENT_KEYWORDS: tuple[str, ...] = (
+    "videonow",
+)
 
-def _cloud_cover_scan_filters(platform_id: int, include_covered: bool) -> list[Any]:
+
+def _merge_rule_list(defaults: tuple[str, ...], extra: Any) -> tuple[str, ...]:
+    seen: list[str] = list(defaults)
+    seen_set = set(seen)
+    if isinstance(extra, list):
+        for raw in extra:
+            val = str(raw or "").strip().lower()
+            if val and val not in seen_set:
+                seen.append(val)
+                seen_set.add(val)
+    return tuple(seen)
+
+
+def _load_cloud_exclude_rules() -> dict[str, tuple[str, ...]]:
+    """Load dynamic exclusion rules from minerva/cloud_exclude_rules.json (merged with defaults)."""
+    default_payload = {
+        "substrings": list(_CLOUD_JUNK_SUBSTRINGS),
+        "prefixes": list(_CLOUD_JUNK_PREFIXES),
+        "suffixes": list(_CLOUD_JUNK_SUFFIXES),
+        "folders": sorted(_CLOUD_JUNK_FOLDERS),
+        "torrent_keywords": list(_CLOUD_JUNK_TORRENT_KEYWORDS),
+    }
+    rules_path = _minerva_base() / "cloud_exclude_rules.json"
+    data: dict[str, Any] = {}
+    try:
+        if not rules_path.exists():
+            rules_path.write_text(
+                json.dumps(default_payload, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+        else:
+            parsed = json.loads(rules_path.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                data = parsed
+    except Exception as exc:
+        log.warning(f"Minerva: failed to load cloud_exclude_rules.json: {exc}")
+
+    return {
+        "substrings": _merge_rule_list(_CLOUD_JUNK_SUBSTRINGS, data.get("substrings")),
+        "prefixes": _merge_rule_list(_CLOUD_JUNK_PREFIXES, data.get("prefixes")),
+        "suffixes": _merge_rule_list(_CLOUD_JUNK_SUFFIXES, data.get("suffixes")),
+        "folders": _merge_rule_list(tuple(sorted(_CLOUD_JUNK_FOLDERS)), data.get("folders")),
+        "torrent_keywords": _merge_rule_list(
+            _CLOUD_JUNK_TORRENT_KEYWORDS, data.get("torrent_keywords")
+        ),
+    }
+
+
+def _cloud_cover_scan_filters(
+    platform_id: int,
+    include_covered: bool,
+    rules: dict[str, tuple[str, ...]] | None = None,
+) -> list[Any]:
     """Shared WHERE clauses for cloud cover scanning (excludes DLC/Update/non-game items)."""
     from sqlalchemy import or_
     from models.rom import Rom
 
+    active_rules = rules or _load_cloud_exclude_rules()
     clauses: list[Any] = [
         Rom.platform_id == platform_id,
         Rom.missing_from_fs.is_(True),
         ~Rom.fs_name.ilike("%(dlc)%"),
         ~Rom.fs_name.ilike("%(update)%"),
         ~Rom.fs_name.ilike("%(updates)%"),
-        *[~Rom.fs_name.ilike(f"%{tag}%") for tag in _CLOUD_JUNK_SUBSTRINGS],
-        *[~Rom.fs_name.ilike(f"{pfx}%") for pfx in _CLOUD_JUNK_PREFIXES],
-        *[~Rom.fs_name.ilike(f"%{sfx}") for sfx in _CLOUD_JUNK_SUFFIXES],
+        *[~Rom.fs_name.ilike(f"%{tag}%") for tag in active_rules["substrings"]],
+        *[~Rom.fs_name.ilike(f"{pfx}%") for pfx in active_rules["prefixes"]],
+        *[~Rom.fs_name.ilike(f"%{sfx}") for sfx in active_rules["suffixes"]],
     ]
     if not include_covered:
         clauses.append(or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""))
@@ -1595,27 +1651,38 @@ def count_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -
     from handler.database.base_handler import sync_session
     from models.rom import Rom
 
+    rules = _load_cloud_exclude_rules()
     with sync_session.begin() as session:
         stmt = select(func.count(Rom.id)).where(
-            *_cloud_cover_scan_filters(platform_id, include_covered)
+            *_cloud_cover_scan_filters(platform_id, include_covered, rules=rules)
         )
         return int(session.scalar(stmt) or 0)
 
 
-_PATH_JUNK_SQL_FILTER = " OR ".join(
-    ["lower(f.file_path) LIKE '%videonow%'", "lower(t.name) LIKE '%videonow%'"]
-    + [f"lower(f.file_path) LIKE '%/{folder}/%'" for folder in sorted(_CLOUD_JUNK_FOLDERS)]
-)
-
-
-def _get_cached_path_junk_names() -> list[str]:
+def _get_cached_path_junk_names(
+    rules: dict[str, tuple[str, ...]] | None = None,
+) -> list[str]:
     """Return file_names in local Minerva torrent_files cache whose path or torrent is junk."""
+    active_rules = rules or _load_cloud_exclude_rules()
+    conditions: list[str] = []
+    params: list[str] = []
+    for kw in active_rules["torrent_keywords"]:
+        conditions.append("lower(f.file_path) LIKE ?")
+        params.append(f"%{kw}%")
+        conditions.append("lower(t.name) LIKE ?")
+        params.append(f"%{kw}%")
+    for folder in active_rules["folders"]:
+        conditions.append("lower(f.file_path) LIKE ?")
+        params.append(f"%/{folder}/%")
+    if not conditions:
+        return []
     try:
         with _get_conn() as conn:
             rows = conn.execute(
                 f"SELECT f.file_name, f.file_path, t.name "
                 f"FROM torrent_files f LEFT JOIN torrents t ON t.id = f.torrent_id "
-                f"WHERE {_PATH_JUNK_SQL_FILTER}"
+                f"WHERE {' OR '.join(conditions)}",
+                params,
             ).fetchall()
         return list(
             {
@@ -1625,6 +1692,7 @@ def _get_cached_path_junk_names() -> list[str]:
                 and _is_cloud_junk_item(
                     {"file_name": r[0], "file_path": r[1]},
                     catalog_path=str(r[2] or ""),
+                    rules=active_rules,
                 )
             }
         )
@@ -1639,16 +1707,17 @@ def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> 
     from handler.database.base_handler import sync_session
     from models.rom import Rom
 
-    path_junk_names = _get_cached_path_junk_names()
+    rules = _load_cloud_exclude_rules()
+    path_junk_names = _get_cached_path_junk_names(rules=rules)
     with sync_session.begin() as session:
         session.execute(
             delete(Rom).where(
                 Rom.platform_id == platform_id,
                 Rom.missing_from_fs.is_(True),
                 or_(
-                    *[Rom.fs_name.ilike(f"%{tag}%") for tag in _CLOUD_JUNK_SUBSTRINGS],
-                    *[Rom.fs_name.ilike(f"{pfx}%") for pfx in _CLOUD_JUNK_PREFIXES],
-                    *[Rom.fs_name.ilike(f"%{sfx}") for sfx in _CLOUD_JUNK_SUFFIXES],
+                    *[Rom.fs_name.ilike(f"%{tag}%") for tag in rules["substrings"]],
+                    *[Rom.fs_name.ilike(f"{pfx}%") for pfx in rules["prefixes"]],
+                    *[Rom.fs_name.ilike(f"%{sfx}") for sfx in rules["suffixes"]],
                 ),
             )
         )
@@ -1661,7 +1730,7 @@ def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> 
                 )
             )
         stmt = select(Rom.id).where(
-            *_cloud_cover_scan_filters(platform_id, include_covered)
+            *_cloud_cover_scan_filters(platform_id, include_covered, rules=rules)
         )
         rom_ids = [int(rid) for rid in session.scalars(stmt).all()]
 
@@ -2238,10 +2307,11 @@ async def sync_catalog_to_library(
         offset=0,
     )
     items = search_res["items"]
+    exclude_rules = _load_cloud_exclude_rules()
     junk_names: set[str] = set()
     filtered_items: list[dict[str, Any]] = []
     for item in items:
-        if _is_cloud_junk_item(item, path):
+        if _is_cloud_junk_item(item, path, rules=exclude_rules):
             junk_names.add(str(item.get("file_name") or ""))
         else:
             filtered_items.append(item)
@@ -2771,7 +2841,11 @@ _SPOTPASS_JUNK_RE = re.compile(
 )
 
 
-def _is_cloud_junk_item(item: dict[str, Any], catalog_path: str = "") -> bool:
+def _is_cloud_junk_item(
+    item: dict[str, Any],
+    catalog_path: str = "",
+    rules: dict[str, tuple[str, ...]] | None = None,
+) -> bool:
     """Filter out non-game system telemetry/SpotPass dumps (e.g. 16-char hash IDs)."""
     fname = str(item.get("file_name") or "").strip()
     if not fname:
@@ -2780,19 +2854,22 @@ def _is_cloud_junk_item(item: dict[str, Any], catalog_path: str = "") -> bool:
         return True
     if _SPOTPASS_JUNK_RE.match(fname):
         return True
+    active_rules = rules or _load_cloud_exclude_rules()
     fname_lower = fname.lower()
-    if any(tag in fname_lower for tag in _CLOUD_JUNK_SUBSTRINGS):
+    if any(tag in fname_lower for tag in active_rules["substrings"]):
         return True
-    if fname_lower.startswith(_CLOUD_JUNK_PREFIXES):
+    if fname_lower.startswith(active_rules["prefixes"]):
         return True
-    if fname_lower.endswith(_CLOUD_JUNK_SUFFIXES):
+    if fname_lower.endswith(active_rules["suffixes"]):
         return True
     fpath = str(item.get("file_path") or "").replace("\\", "/").lower()
-    if "videonow" in fpath or "videonow" in (catalog_path or "").lower():
+    cat_lower = (catalog_path or "").lower()
+    if any(kw in fpath or kw in cat_lower for kw in active_rules["torrent_keywords"]):
         return True
     if fpath:
         parts = [p.strip() for p in fpath.split("/") if p.strip()]
-        if any(p in _CLOUD_JUNK_FOLDERS for p in parts[:-1]):
+        folder_set = set(active_rules["folders"])
+        if any(p in folder_set for p in parts[:-1]):
             return True
     return False
 
