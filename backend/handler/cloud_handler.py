@@ -1126,7 +1126,10 @@ def _resolve_platform_cloud_paths(
     return []
 
 
-async def sync_single_platform(platform_id: int) -> dict[str, Any]:
+async def sync_single_platform(
+    platform_id: int,
+    on_progress: Any = None,
+) -> dict[str, Any]:
     """Sync cloud ROMs/BIOS for a single platform and return explicit per-platform status."""
     from handler.database import db_platform_handler
 
@@ -1171,6 +1174,7 @@ async def sync_single_platform(platform_id: int) -> dict[str, Any]:
                     platform_id=platform_id,
                     path=p,
                     name=name,
+                    on_progress=on_progress,
                 )
                 succeeded = True
                 total_added += int(res.get("added") or 0)
@@ -1225,8 +1229,21 @@ def _write_sync_job(data: dict[str, Any]) -> None:
 
 
 async def _run_sync_platform_job(platform_id: int) -> None:
+    def _on_progress(added_so_far: int, bios_so_far: int, total_so_far: int) -> None:
+        _write_sync_job(
+            {
+                "platform_id": platform_id,
+                "display_name": str(platform_id),
+                "status": "running",
+                "added": added_so_far,
+                "bios_added": bios_so_far,
+                "total_catalog": total_so_far,
+                "error": None,
+            }
+        )
+
     try:
-        res = await sync_single_platform(platform_id)
+        res = await sync_single_platform(platform_id, on_progress=_on_progress)
         _write_sync_job(res)
     except Exception as exc:
         _write_sync_job(
@@ -1922,6 +1939,7 @@ async def sync_catalog_to_library(
     path: str,
     name: str = "",
     region: str = "",
+    on_progress: Any = None,
 ) -> dict[str, Any]:
     """Import Minerva platform games into RomM `roms` table with missing_from_fs=True."""
     from sqlalchemy import select
@@ -1954,6 +1972,11 @@ async def sync_catalog_to_library(
         offset=0,
     )
     items = search_res["items"]
+    if on_progress is not None:
+        try:
+            on_progress(0, 0, len(items))
+        except Exception:
+            pass
 
     rel_fs_path = _relative_fs_path(platform.fs_slug)
     fw_rel_path = fs_firmware_handler.get_firmware_fs_structure(
@@ -2019,6 +2042,11 @@ async def sync_catalog_to_library(
                     session.add_all(batch)
                     session.flush()
                     batch.clear()
+                    if on_progress is not None:
+                        try:
+                            on_progress(added_count, bios_count, len(items))
+                        except Exception:
+                            pass
 
             if batch:
                 session.add_all(batch)

@@ -303,6 +303,9 @@ async function handleSyncAllCloud() {
                   `/minerva/library/sync-platform/${row.platform_id}/status`,
                 );
                 data = res.data;
+                row.added = data.added ?? row.added;
+                row.bios_added = data.bios_added ?? row.bios_added;
+                row.total_catalog = data.total_catalog ?? row.total_catalog;
                 pollOk = true;
                 break;
               } catch {
@@ -564,7 +567,14 @@ onMounted(() => {
             <span class="r-minerva-sync__status-detail">
               <template v-if="r.status === 'idle'">待同步</template>
               <template v-else-if="r.status === 'pending'">等待中</template>
-              <template v-else-if="r.status === 'running'">同步中...</template>
+              <template v-else-if="r.status === 'running'">
+                <template v-if="r.total_catalog > 0">
+                  同步中：共 {{ r.total_catalog.toLocaleString() }} 筆（已處理 +{{
+                    r.added.toLocaleString()
+                  }}）
+                </template>
+                <template v-else>同步中（讀取清單中...）</template>
+              </template>
               <template v-else-if="r.status === 'ok'">
                 完成：共 {{ r.total_catalog.toLocaleString() }} 筆（+{{
                   r.added.toLocaleString()
