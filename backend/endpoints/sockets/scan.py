@@ -920,6 +920,23 @@ async def _scan_selected_roms(
             platform, fs_names=[rom.fs_name for rom in roms]
         )
 
+    await audience.emit_platform(
+        "scan:scanning_platform",
+        {
+            **PlatformSchema.model_validate(platform).model_dump(
+                include={
+                    "id",
+                    "name",
+                    "display_name",
+                    "slug",
+                    "fs_slug",
+                    "is_identified",
+                }
+            ),
+            "new_firmware_count": 0,
+        },
+    )
+
     await scan_stats.increment(
         audience=audience,
         scanned_platforms=1,
@@ -1522,7 +1539,7 @@ async def scan_platforms(
         try:
             if roms_ids:
                 db_rom_handler.regroup_siblings(scanned_rom_ids)
-            else:
+            elif scan_scope != "cloud":
                 db_rom_handler.rebuild_sibling_groups(
                     [
                         db_platforms_by_slug[slug].id
