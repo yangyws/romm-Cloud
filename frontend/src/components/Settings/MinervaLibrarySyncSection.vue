@@ -180,6 +180,12 @@ function selectUnfinishedPlatforms() {
 }
 
 async function clearCompletedSyncStatus() {
+  if (
+    typeof window !== "undefined" &&
+    !window.confirm("確定要清除所有平台的同步狀態紀錄並恢復為「待同步」嗎？（不會刪除已匯入的 ROM）")
+  ) {
+    return;
+  }
   try {
     await api.delete("/minerva/library/sync-jobs");
   } catch {
@@ -536,14 +542,6 @@ onMounted(() => {
             >
               只選未完成 / 失敗
             </RButton>
-            <RButton
-              variant="tonal"
-              size="sm"
-              :disabled="syncingAllCloud"
-              @click="clearCompletedSyncStatus"
-            >
-              清除狀態（恢復待同步）
-            </RButton>
           </div>
         </div>
         <div class="r-minerva-sync__status-list">
@@ -587,6 +585,18 @@ onMounted(() => {
               <template v-else>失敗：{{ r.error || "未知錯誤" }}</template>
             </span>
           </label>
+        </div>
+        <div class="r-minerva-sync__checklist-footer">
+          <RButton
+            variant="tonal"
+            color="error"
+            size="sm"
+            :disabled="syncingAllCloud"
+            @click="clearCompletedSyncStatus"
+          >
+            <RIcon name="mdi-broom" />
+            重設同步狀態紀錄（全部恢復待同步）
+          </RButton>
         </div>
       </div>
     </div>
@@ -831,6 +841,13 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+}
+
+.r-minerva-sync__checklist-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 0.45rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .r-minerva-sync__status-left {
