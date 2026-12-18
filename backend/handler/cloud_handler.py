@@ -1488,8 +1488,38 @@ def scan_debug_log(msg: str) -> None:
         pass
 
 
+_CLOUD_JUNK_SUBSTRINGS: tuple[str, ...] = (
+    "(program)",
+    "(test program)",
+    "(diagnostic)",
+    "[diagnostic]",
+    "(debug)",
+    "(utility)",
+    "(sdk)",
+    "(demo)",
+    "(kiosk)",
+    "(promo)",
+    "(sample)",
+    "(bonus disc)",
+    "(soundtrack)",
+    "(video)",
+    "(movie)",
+    "(trailer)",
+    "(manual)",
+    "(e-book)",
+    "(magazine)",
+    "(catalog)",
+)
+
+_CLOUD_JUNK_PREFIXES: tuple[str, ...] = (
+    "ctr eva",
+    "twl eva",
+    "ntr eva",
+)
+
+
 def _cloud_cover_scan_filters(platform_id: int, include_covered: bool) -> list[Any]:
-    """Shared WHERE clauses for cloud cover scanning (excludes DLC/Update packages)."""
+    """Shared WHERE clauses for cloud cover scanning (excludes DLC/Update/non-game items)."""
     from sqlalchemy import or_
     from models.rom import Rom
 
@@ -1499,16 +1529,8 @@ def _cloud_cover_scan_filters(platform_id: int, include_covered: bool) -> list[A
         ~Rom.fs_name.ilike("%(dlc)%"),
         ~Rom.fs_name.ilike("%(update)%"),
         ~Rom.fs_name.ilike("%(updates)%"),
-        ~Rom.fs_name.ilike("%(program)%"),
-        ~Rom.fs_name.ilike("%(test program)%"),
-        ~Rom.fs_name.ilike("%(diagnostic)%"),
-        ~Rom.fs_name.ilike("%[diagnostic]%"),
-        ~Rom.fs_name.ilike("%(debug)%"),
-        ~Rom.fs_name.ilike("%(utility)%"),
-        ~Rom.fs_name.ilike("%(sdk)%"),
-        ~Rom.fs_name.ilike("ctr eva%"),
-        ~Rom.fs_name.ilike("twl eva%"),
-        ~Rom.fs_name.ilike("ntr eva%"),
+        *[~Rom.fs_name.ilike(f"%{tag}%") for tag in _CLOUD_JUNK_SUBSTRINGS],
+        *[~Rom.fs_name.ilike(f"{pfx}%") for pfx in _CLOUD_JUNK_PREFIXES],
     ]
     if not include_covered:
         clauses.append(or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""))
@@ -1541,16 +1563,8 @@ def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> 
                 Rom.platform_id == platform_id,
                 Rom.missing_from_fs.is_(True),
                 or_(
-                    Rom.fs_name.ilike("%(program)%"),
-                    Rom.fs_name.ilike("%(test program)%"),
-                    Rom.fs_name.ilike("%(diagnostic)%"),
-                    Rom.fs_name.ilike("%[diagnostic]%"),
-                    Rom.fs_name.ilike("%(debug)%"),
-                    Rom.fs_name.ilike("%(utility)%"),
-                    Rom.fs_name.ilike("%(sdk)%"),
-                    Rom.fs_name.ilike("ctr eva%"),
-                    Rom.fs_name.ilike("twl eva%"),
-                    Rom.fs_name.ilike("ntr eva%"),
+                    *[Rom.fs_name.ilike(f"%{tag}%") for tag in _CLOUD_JUNK_SUBSTRINGS],
+                    *[Rom.fs_name.ilike(f"{pfx}%") for pfx in _CLOUD_JUNK_PREFIXES],
                 ),
             )
         )
@@ -2675,20 +2689,9 @@ def _is_cloud_junk_item(item: dict[str, Any], catalog_path: str = "") -> bool:
     if _SPOTPASS_JUNK_RE.match(fname):
         return True
     fname_lower = fname.lower()
-    if any(
-        tag in fname_lower
-        for tag in (
-            "(program)",
-            "(test program)",
-            "(diagnostic)",
-            "[diagnostic]",
-            "(debug)",
-            "(utility)",
-            "(sdk)",
-        )
-    ):
+    if any(tag in fname_lower for tag in _CLOUD_JUNK_SUBSTRINGS):
         return True
-    if fname_lower.startswith(("ctr eva", "twl eva", "ntr eva")):
+    if fname_lower.startswith(_CLOUD_JUNK_PREFIXES):
         return True
     return False
 
