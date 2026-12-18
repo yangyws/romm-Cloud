@@ -26,6 +26,7 @@ interface CloudSyncPlatformSummary {
   added: number;
   bios_added: number;
   total_catalog: number;
+  total_bios?: number;
   status: PlatformSyncStatus;
   error?: string | null;
 }
@@ -125,6 +126,7 @@ function mergePlatformsIntoRows(
       added: prev ? prev.added : 0,
       bios_added: prev ? prev.bios_added : 0,
       total_catalog: prev ? prev.total_catalog : 0,
+      total_bios: prev ? prev.total_bios ?? 0 : 0,
       status: prev ? prev.status : "idle",
       error: prev ? prev.error : null,
     };
@@ -157,6 +159,7 @@ async function loadSyncJobsHistory() {
         r.added = saved.added ?? 0;
         r.bios_added = saved.bios_added ?? 0;
         r.total_catalog = saved.total_catalog ?? 0;
+        r.total_bios = saved.total_bios ?? 0;
         r.error = saved.error ?? null;
       }
     }
@@ -330,6 +333,7 @@ async function handleSyncAllCloud() {
                 row.added = data.added ?? row.added;
                 row.bios_added = data.bios_added ?? row.bios_added;
                 row.total_catalog = data.total_catalog ?? row.total_catalog;
+                row.total_bios = data.total_bios ?? row.total_bios ?? 0;
                 pollOk = true;
                 break;
               } catch {
@@ -348,6 +352,7 @@ async function handleSyncAllCloud() {
           row.added = data.added ?? 0;
           row.bios_added = data.bios_added ?? 0;
           row.total_catalog = data.total_catalog ?? 0;
+          row.total_bios = data.total_bios ?? 0;
           row.status = data.status || "ok";
           row.error = data.error ?? null;
         } catch (err: unknown) {
@@ -614,19 +619,24 @@ onMounted(() => {
               <template v-if="r.status === 'idle'">待同步</template>
               <template v-else-if="r.status === 'pending'">等待中</template>
               <template v-else-if="r.status === 'running'">
-                <template v-if="r.total_catalog > 0">
-                  同步中：共 {{ r.total_catalog.toLocaleString() }} 筆（已處理 +{{
-                    r.added.toLocaleString()
-                  }}）
+                <template v-if="r.total_catalog > 0 || (r.total_bios || 0) > 0">
+                  同步中：共 {{ r.total_catalog.toLocaleString() }} 筆遊戲<template
+                    v-if="(r.total_bios || 0) > 0"
+                  >
+                    、{{ (r.total_bios || 0).toLocaleString() }} 筆 BIOS</template
+                  >（已處理 +{{ r.added.toLocaleString() }}）
                 </template>
                 <template v-else>同步中（讀取清單中...）</template>
               </template>
               <template v-else-if="r.status === 'paused'">已暫停</template>
               <template v-else-if="r.status === 'ok'">
-                完成：共 {{ r.total_catalog.toLocaleString() }} 筆（+{{
-                  r.added.toLocaleString()
-                }}
-                ROM<template v-if="r.bios_added > 0">
+                完成：共 {{ r.total_catalog.toLocaleString() }} 筆遊戲<template
+                  v-if="(r.total_bios || 0) > 0"
+                >
+                  、{{ (r.total_bios || 0).toLocaleString() }} 筆 BIOS</template
+                >（+{{ r.added.toLocaleString() }} ROM<template
+                  v-if="r.bios_added > 0"
+                >
                   、+{{ r.bios_added.toLocaleString() }} BIOS</template
                 >）
               </template>

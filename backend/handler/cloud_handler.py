@@ -322,11 +322,18 @@ def _get_conn() -> sqlite3.Connection:
             added INTEGER NOT NULL DEFAULT 0,
             bios_added INTEGER NOT NULL DEFAULT 0,
             total_catalog INTEGER NOT NULL DEFAULT 0,
+            total_bios INTEGER NOT NULL DEFAULT 0,
             error TEXT DEFAULT NULL,
             updated_at INTEGER NOT NULL DEFAULT 0
         )
         """
     )
+    try:
+        conn.execute(
+            "ALTER TABLE sync_jobs ADD COLUMN total_bios INTEGER NOT NULL DEFAULT 0"
+        )
+    except sqlite3.OperationalError:
+        pass
     conn.commit()
     _SCHEMA_READY_PATH = db_file
     return conn
@@ -1141,6 +1148,7 @@ async def sync_single_platform(
         "added": 0,
         "bios_added": 0,
         "total_catalog": 0,
+        "total_bios": 0,
         "status": "no_match",
         "error": None,
     }
@@ -1162,8 +1170,9 @@ async def sync_single_platform(
             return base
 
         total_added = 0
-        total_bios = 0
+        total_bios_added = 0
         total_catalog = 0
+        total_bios_count = 0
         last_error: str | None = None
         succeeded = False
         for p in paths:
@@ -1178,8 +1187,9 @@ async def sync_single_platform(
                 )
                 succeeded = True
                 total_added += int(res.get("added") or 0)
-                total_bios += int(res.get("bios_added") or 0)
+                total_bios_added += int(res.get("bios_added") or 0)
                 total_catalog += int(res.get("total_catalog") or 0)
+                total_bios_count += int(res.get("total_bios") or 0)
             except Exception as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
                 log.warning(
@@ -1187,8 +1197,9 @@ async def sync_single_platform(
                 )
 
         base["added"] = total_added
-        base["bios_added"] = total_bios
+        base["bios_added"] = total_bios_added
         base["total_catalog"] = total_catalog
+        base["total_bios"] = total_bios_count
         if succeeded:
             base["status"] = "ok"
             base["error"] = last_error
@@ -1211,8 +1222,8 @@ def _write_sync_job(data: dict[str, Any]) -> None:
         conn.execute(
             """
             INSERT OR REPLACE INTO sync_jobs
-                (platform_id, display_name, status, added, bios_added, total_catalog, error, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (platform_id, display_name, status, added, bios_added, total_catalog, total_bios, error, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 int(data["platform_id"]),
@@ -1221,6 +1232,7 @@ def _write_sync_job(data: dict[str, Any]) -> None:
                 int(data.get("added") or 0),
                 int(data.get("bios_added") or 0),
                 int(data.get("total_catalog") or 0),
+                int(data.get("total_bios") or 0),
                 data.get("error"),
                 int(time.time()),
             ),
@@ -1229,7 +1241,12 @@ def _write_sync_job(data: dict[str, Any]) -> None:
 
 
 async def _run_sync_platform_job(platform_id: int) -> None:
-    def _on_progress(added_so_far: int, bios_so_far: int, total_so_far: int) -> None:
+    def _on_progress(
+        added_so_far: int,
+        bios_so_far: int,
+        total_games_so_far: int,
+        total_bios_so_far: int = 0,
+    ) -> None:
         _write_sync_job(
             {
                 "platform_id": platform_id,
@@ -1237,7 +1254,8 @@ async def _run_sync_platform_job(platform_id: int) -> None:
                 "status": "running",
                 "added": added_so_far,
                 "bios_added": bios_so_far,
-                "total_catalog": total_so_far,
+                "total_catalog": total_games_so_far,
+                "total_bios": total_bios_so_far,
                 "error": None,
             }
         )
@@ -1286,7 +1304,7 @@ def get_sync_single_platform_status(platform_id: int) -> dict[str, Any]:
     with _get_conn() as conn:
         row = conn.execute(
             """
-            SELECT platform_id, display_name, status, added, bios_added, total_catalog, error
+            SELECT platform_id, display_name, status, added, bios_added, total_catalog, total_bios, error
             FROM sync_jobs
             WHERE platform_id = ?
             """,
@@ -1300,6 +1318,7 @@ def get_sync_single_platform_status(platform_id: int) -> dict[str, Any]:
             "added": 0,
             "bios_added": 0,
             "total_catalog": 0,
+            "total_bios": 0,
             "error": None,
         }
     return dict(row)
@@ -1311,7 +1330,7 @@ def list_sync_jobs() -> list[dict[str, Any]]:
     with _get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT platform_id, display_name, status, added, bios_added, total_catalog, error, updated_at
+            SELECT platform_id, display_name, status, added, bios_added, total_catalog, total_bios, error, updated_at
             FROM sync_jobs
             """
         ).fetchall()
@@ -1991,9 +2010,15 @@ async def sync_catalog_to_library(
         offset=0,
     )
     items = search_res["items"]
+    bios_total = sum(
+        1
+        for item in items
+        if _is_cloud_bios_item(item, platform.slug, platform.fs_slug)
+    )
+    games_total = len(items) - bios_total
     if on_progress is not None:
         try:
-            on_progress(0, 0, len(items))
+            on_progress(0, 0, games_total, bios_total)
         except Exception:
             pass
 
@@ -2042,7 +2067,7 @@ async def sync_catalog_to_library(
                     skipped_count += 1
                     if idx % 100 == 0 and on_progress is not None:
                         try:
-                            on_progress(added_count, bios_count, len(items))
+                            on_progress(added_count, bios_count, games_total, bios_total)
                         except Exception:
                             pass
                     continue
@@ -2068,7 +2093,7 @@ async def sync_catalog_to_library(
                     batch.clear()
                     if on_progress is not None:
                         try:
-                            on_progress(added_count, bios_count, len(items))
+                            on_progress(added_count, bios_count, games_total, bios_total)
                         except Exception:
                             pass
 
@@ -2118,7 +2143,8 @@ async def sync_catalog_to_library(
         "added": added,
         "bios_added": bios_added,
         "skipped": skipped,
-        "total_catalog": len(items),
+        "total_catalog": games_total,
+        "total_bios": bios_total,
     }
 
 
