@@ -1593,6 +1593,30 @@ def count_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -
         return int(session.scalar(stmt) or 0)
 
 
+_PATH_JUNK_SQL_FILTER = " OR ".join(
+    ["lower(file_path) LIKE '%videonow%'"]
+    + [f"lower(file_path) LIKE '%/{folder}/%'" for folder in sorted(_CLOUD_JUNK_FOLDERS)]
+)
+
+
+def _get_cached_path_junk_names() -> list[str]:
+    """Return file_names in local Minerva torrent_files cache whose file_path is junk."""
+    try:
+        with _get_conn() as conn:
+            rows = conn.execute(
+                f"SELECT file_name, file_path FROM torrent_files WHERE {_PATH_JUNK_SQL_FILTER}"
+            ).fetchall()
+        return list(
+            {
+                str(r[0]).strip()
+                for r in rows
+                if r[0] and _is_cloud_junk_item({"file_name": r[0], "file_path": r[1]})
+            }
+        )
+    except Exception:
+        return []
+
+
 def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> list[Any]:
     """Return cloud (missing_from_fs=True) ROMs for native metadata/cover scanning."""
     from sqlalchemy import delete, or_, select
@@ -1600,6 +1624,7 @@ def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> 
     from handler.database.base_handler import sync_session
     from models.rom import Rom
 
+    path_junk_names = _get_cached_path_junk_names()
     with sync_session.begin() as session:
         session.execute(
             delete(Rom).where(
@@ -1611,6 +1636,14 @@ def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> 
                 ),
             )
         )
+        for ji in range(0, len(path_junk_names), 500):
+            session.execute(
+                delete(Rom).where(
+                    Rom.platform_id == platform_id,
+                    Rom.missing_from_fs.is_(True),
+                    Rom.fs_name.in_(path_junk_names[ji : ji + 500]),
+                )
+            )
         stmt = select(Rom.id).where(
             *_cloud_cover_scan_filters(platform_id, include_covered)
         )
