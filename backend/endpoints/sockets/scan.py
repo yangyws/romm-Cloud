@@ -993,6 +993,23 @@ async def _scan_selected_roms(
         for result, rom in zip(results, chunk, strict=False):
             if isinstance(result, Exception):
                 log.error(f"Error scanning ROM {rom.fs_name}: {result}")
+                try:
+                    from handler import cloud_handler
+                    cloud_handler.scan_debug_log(
+                        f"ERR scan_rom {platform.fs_slug}/{rom.fs_name}: {type(result).__name__}: {result}"
+                    )
+                except Exception:
+                    pass
+        break_first = i == 0
+        if break_first:
+            try:
+                from handler import cloud_handler
+                ok_cnt = sum(1 for r in results if not isinstance(r, Exception))
+                cloud_handler.scan_debug_log(
+                    f"chunk0 {platform.fs_slug}: total={len(roms)} ok={ok_cnt} err={len(results)-ok_cnt} scan_type={scan_type}"
+                )
+            except Exception:
+                pass
 
     # `_identify_rom` returns rather than raises when the flag is set, so a scan
     # stopped mid-gather would otherwise fall through to the post-scan work and
@@ -1606,12 +1623,18 @@ async def scan_platforms(
 
             if not roms_ids and scan_scope == "cloud":
                 include_covered = scan_type == ScanType.COMPLETE
+                cloud_handler.scan_debug_log(
+                    f"cloud_scan start pids={scanned_pids} scan_type={scan_type} sources={metadata_sources}"
+                )
                 for pid in scanned_pids:
                     plat = db_platform_handler.get_platform(pid)
                     if not plat:
                         continue
                     cloud_roms = cloud_handler.get_cloud_roms_for_scan(
                         pid, include_covered=include_covered
+                    )
+                    cloud_handler.scan_debug_log(
+                        f"pid={pid} ({plat.fs_slug}) cloud_roms={len(cloud_roms)}"
                     )
                     if not cloud_roms:
                         continue
@@ -1637,6 +1660,10 @@ async def scan_platforms(
             cloud_handler.regroup_and_share_covers_for_platforms(scanned_pids)
         except Exception as e:
             log.warning(f"Minerva post-scan sync/regroup skipped: {e}")
+            try:
+                cloud_handler.scan_debug_log(f"EXCEPT post-scan: {type(e).__name__}: {e}")
+            except Exception:
+                pass
 
         # The library changed; drop the cached gallery sidecars.
         db_rom_handler.invalidate_filter_values_cache()

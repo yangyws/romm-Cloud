@@ -1478,6 +1478,16 @@ async def sync_cloud_for_platforms(
     return results
 
 
+def scan_debug_log(msg: str) -> None:
+    try:
+        p = _minerva_base() / "scan_debug.log"
+        ts = time.strftime("%H:%M:%S")
+        with p.open("a", encoding="utf-8") as fh:
+            fh.write(f"[{ts}] {msg}\n")
+    except Exception:
+        pass
+
+
 def count_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> int:
     """Count cloud (missing_from_fs=True) ROMs needing metadata/cover scanning."""
     from sqlalchemy import func, or_, select
