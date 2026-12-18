@@ -913,13 +913,6 @@ async def _scan_selected_roms(
     if redis_client.get(STOP_SCAN_FLAG):
         raise ScanStoppedException()
 
-    # Gamelist matches are served from a per-platform cache, so it has to be
-    # warm before any of these ROMs is scanned. Only their entries are read.
-    if MetadataSource.GAMELIST in metadata_sources:
-        await meta_gamelist_handler.populate_cache(
-            platform, fs_names=[rom.fs_name for rom in roms]
-        )
-
     await audience.emit_platform(
         "scan:scanning_platform",
         {
@@ -936,6 +929,13 @@ async def _scan_selected_roms(
             "new_firmware_count": 0,
         },
     )
+
+    # Gamelist matches are served from a per-platform cache, so it has to be
+    # warm before any of these ROMs is scanned. Only their entries are read.
+    if MetadataSource.GAMELIST in metadata_sources:
+        await meta_gamelist_handler.populate_cache(
+            platform, fs_names=[rom.fs_name for rom in roms]
+        )
 
     await scan_stats.increment(
         audience=audience,
@@ -979,12 +979,16 @@ async def _scan_selected_roms(
                 scanned_rom_ids=scanned_rom_ids,
             )
 
-    results = await asyncio.gather(
-        *[scan_rom_with_semaphore(rom) for rom in roms], return_exceptions=True
-    )
-    for result, rom in zip(results, roms, strict=False):
-        if isinstance(result, Exception):
-            log.error(f"Error scanning ROM {rom.fs_name}: {result}")
+    for i in range(0, len(roms), 200):
+        if redis_client.get(STOP_SCAN_FLAG):
+            raise ScanStoppedException()
+        chunk = roms[i : i + 200]
+        results = await asyncio.gather(
+            *[scan_rom_with_semaphore(rom) for rom in chunk], return_exceptions=True
+        )
+        for result, rom in zip(results, chunk, strict=False):
+            if isinstance(result, Exception):
+                log.error(f"Error scanning ROM {rom.fs_name}: {result}")
 
     # `_identify_rom` returns rather than raises when the flag is set, so a scan
     # stopped mid-gather would otherwise fall through to the post-scan work and
