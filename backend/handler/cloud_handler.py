@@ -1509,7 +1509,30 @@ _CLOUD_JUNK_SUBSTRINGS: tuple[str, ...] = (
     "(e-book)",
     "(magazine)",
     "(catalog)",
+    "(dvd-video)",
+    "(interactive dvd)",
+    "(video cd)",
+    "(vcd)",
+    "(umd video)",
+    "(bd-video)",
+    "(audio cd)",
+    "(photo cd)",
+    "(episode ",
 )
+
+_CLOUD_JUNK_FOLDERS: frozenset[str] = frozenset({
+    "dvd-video",
+    "interactive dvd",
+    "videonow",
+    "vcd",
+    "umd video",
+    "bd-video",
+    "audio cd",
+    "photo cd",
+    "video",
+    "videos",
+    "movies",
+})
 
 _CLOUD_JUNK_PREFIXES: tuple[str, ...] = (
     "ctr eva",
@@ -2693,6 +2716,11 @@ def _is_cloud_junk_item(item: dict[str, Any], catalog_path: str = "") -> bool:
         return True
     if fname_lower.startswith(_CLOUD_JUNK_PREFIXES):
         return True
+    fpath = str(item.get("file_path") or "").replace("\\", "/").lower()
+    if fpath:
+        parts = [p.strip() for p in fpath.split("/") if p.strip()]
+        if any(p in _CLOUD_JUNK_FOLDERS for p in parts[:-1]):
+            return True
     return False
 
 
