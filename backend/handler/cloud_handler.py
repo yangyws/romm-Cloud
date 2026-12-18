@@ -1987,7 +1987,7 @@ async def sync_catalog_to_library(
         query="",
         torrent_id=torrent_id,
         region=region or None,
-        limit=20000,
+        limit=100000,
         offset=0,
     )
     items = search_res["items"]
