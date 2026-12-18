@@ -1221,9 +1221,9 @@ async def sync_single_platform(
         base["bios_added"] = total_bios_added
         base["total_catalog"] = total_catalog
         base["total_bios"] = total_bios_count
-        if succeeded:
+        if succeeded and not last_error:
             base["status"] = "ok"
-            base["error"] = last_error
+            base["error"] = None
         else:
             base["status"] = "error"
             base["error"] = last_error or "同步失敗"
@@ -2146,6 +2146,8 @@ async def sync_catalog_to_library(
                             Rom.fs_name.in_(junk_list[ji : ji + 500]),
                         )
                     )
+            from models.rom import compute_full_path_hash
+
             existing_rows = session.scalars(
                 select(Rom.fs_name).where(
                     Rom.platform_id == platform.id,
@@ -2153,6 +2155,12 @@ async def sync_catalog_to_library(
                 )
             ).all()
             existing_names = set(existing_rows)
+
+            existing_hashes = set(
+                session.scalars(
+                    select(Rom.full_path_hash).where(Rom.platform_id == platform.id)
+                ).all()
+            )
 
             existing_fw_rows = session.scalars(
                 select(Firmware.file_name).where(Firmware.platform_id == platform.id)
@@ -2189,7 +2197,17 @@ async def sync_catalog_to_library(
                         except Exception:
                             pass
                     continue
+                target_hash = compute_full_path_hash(cloud_fs_path, fname)
+                if target_hash in existing_hashes:
+                    skipped_count += 1
+                    if idx % 100 == 0 and on_progress is not None:
+                        try:
+                            on_progress(added_count, bios_count, games_total, bios_total)
+                        except Exception:
+                            pass
+                    continue
                 existing_names.add(fname)
+                existing_hashes.add(target_hash)
 
                 rom = Rom(
                     platform_id=platform.id,
