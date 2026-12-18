@@ -1557,6 +1557,7 @@ _CLOUD_JUNK_PREFIXES: tuple[str, ...] = (
     "twl eva",
     "ntr eva",
     "ds download station",
+    "game boy advance video",
 )
 
 
@@ -2736,6 +2737,8 @@ def _is_cloud_junk_item(item: dict[str, Any], catalog_path: str = "") -> bool:
     if fname_lower.startswith(_CLOUD_JUNK_PREFIXES):
         return True
     fpath = str(item.get("file_path") or "").replace("\\", "/").lower()
+    if "videonow" in fpath or "videonow" in (catalog_path or "").lower():
+        return True
     if fpath:
         parts = [p.strip() for p in fpath.split("/") if p.strip()]
         if any(p in _CLOUD_JUNK_FOLDERS for p in parts[:-1]):
