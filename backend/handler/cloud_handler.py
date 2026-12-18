@@ -1282,6 +1282,20 @@ async def _run_sync_platform_job(platform_id: int) -> None:
     try:
         res = await sync_single_platform(platform_id, on_progress=_on_progress)
         _write_sync_job(res)
+    except asyncio.CancelledError:
+        _write_sync_job(
+            {
+                "platform_id": platform_id,
+                "display_name": str(platform_id),
+                "status": "idle",
+                "added": 0,
+                "bios_added": 0,
+                "total_catalog": 0,
+                "total_bios": 0,
+                "error": None,
+            }
+        )
+        raise
     except Exception as exc:
         _write_sync_job(
             {
@@ -1380,6 +1394,21 @@ def get_cloud_rom_counts_by_platform() -> dict[int, int]:
             if pid is not None:
                 counts[int(pid)] = int(cnt or 0)
     return counts
+
+
+def cancel_all_sync_jobs() -> int:
+    """Cancel active background sync tasks and reset running rows to idle."""
+    cancelled = 0
+    for pid, task in list(_ACTIVE_SYNC_TASKS.items()):
+        if not task.done():
+            task.cancel()
+            cancelled += 1
+    with _get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE sync_jobs SET status = 'idle', error = NULL WHERE status = 'running'"
+        )
+        conn.commit()
+        return max(cancelled, int(cur.rowcount or 0))
 
 
 def clear_sync_jobs() -> int:

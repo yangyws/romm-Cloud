@@ -368,6 +368,12 @@ async def clear_sync_jobs_from_minerva(request: Request):
     return {"cleared": cleared}
 
 
+@protected_route(router.post, "/library/sync-cancel", [Scope.PLATFORMS_WRITE])
+async def cancel_sync_jobs_from_minerva(request: Request):
+    cancelled = cloud_handler.cancel_all_sync_jobs()
+    return {"cancelled": cancelled}
+
+
 @protected_route(router.post, "/library/sync-all", [Scope.PLATFORMS_WRITE])
 async def sync_all_library_from_minerva(request: Request):
     from handler.database import db_platform_handler

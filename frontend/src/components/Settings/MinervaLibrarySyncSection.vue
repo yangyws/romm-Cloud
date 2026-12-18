@@ -40,6 +40,7 @@ const syncResults = ref<CloudSyncPlatformSummary[]>([]);
 const currentSyncPlatform = ref("");
 const hasRunSync = ref(false);
 const stopSyncRequested = ref(false);
+const cancelSyncRequested = ref(false);
 
 const runningPlatformsText = computed(() =>
   syncResults.value
@@ -275,6 +276,27 @@ function handleStopSync() {
   stopSyncRequested.value = !stopSyncRequested.value;
 }
 
+async function handleCancelSync() {
+  cancelSyncRequested.value = true;
+  stopSyncRequested.value = true;
+  try {
+    await api.post("/minerva/library/sync-cancel");
+  } catch {
+    // non-fatal
+  }
+  for (const r of syncResults.value) {
+    if (r.status === "pending" || r.status === "running" || r.status === "paused") {
+      r.status = "idle";
+      r.error = null;
+    }
+  }
+  syncingAllCloud.value = false;
+  stopSyncRequested.value = false;
+  cancelSyncRequested.value = false;
+  currentSyncPlatform.value = "";
+  snackbar.success("已取消同步（已完成的平台紀錄已保留）");
+}
+
 function handleResumePausedSync() {
   for (const r of syncResults.value) {
     r.selected = r.status === "paused";
@@ -290,6 +312,7 @@ async function handleSyncAllCloud() {
   syncingAllCloud.value = true;
   hasRunSync.value = true;
   stopSyncRequested.value = false;
+  cancelSyncRequested.value = false;
   currentSyncPlatform.value = "準備同步...";
   try {
     if (syncResults.value.length === 0) {
@@ -348,6 +371,9 @@ async function handleSyncAllCloud() {
             }
           }
           if (row.status === "paused" && stopSyncRequested.value) {
+            if (cancelSyncRequested.value) {
+              row.status = "idle";
+            }
             continue;
           }
           row.added = data.added ?? 0;
@@ -369,7 +395,17 @@ async function handleSyncAllCloud() {
     );
 
     currentSyncPlatform.value = "";
-    if (stopSyncRequested.value) {
+    if (cancelSyncRequested.value) {
+      for (const row of queue) {
+        if (
+          row.status === "pending" ||
+          row.status === "running" ||
+          row.status === "paused"
+        ) {
+          row.status = "idle";
+        }
+      }
+    } else if (stopSyncRequested.value) {
       for (const row of queue) {
         if (row.status === "pending" || row.status === "running") {
           row.status = "paused";
@@ -377,7 +413,9 @@ async function handleSyncAllCloud() {
       }
     }
     await loadPlatformChecklist();
-    if (stopSyncRequested.value) {
+    if (cancelSyncRequested.value) {
+      // already notified in handleCancelSync
+    } else if (stopSyncRequested.value) {
       snackbar.success(
         "已暫停同步（可點擊「只選未完成 / 失敗」接續同步剩餘平台）",
       );
@@ -504,6 +542,16 @@ onMounted(() => {
         <RIcon name="mdi-play-circle-outline" />
         繼續同步（{{ pausedSyncCount }}）
       </RButton>
+      <RButton
+        v-if="cloudEnabled && (syncingAllCloud || pausedSyncCount > 0)"
+        variant="tonal"
+        color="error"
+        size="sm"
+        @click="handleCancelSync"
+      >
+        <RIcon name="mdi-close-circle-outline" />
+        取消同步
+      </RButton>
     </div>
 
     <div v-if="cloudEnabled && syncResults.length > 0" class="r-minerva-sync__form">
@@ -545,6 +593,16 @@ onMounted(() => {
             >
               <RIcon name="mdi-play-circle-outline" />
               繼續同步（{{ pausedSyncCount }}）
+            </RButton>
+            <RButton
+              v-if="syncingAllCloud || pausedSyncCount > 0"
+              variant="tonal"
+              color="error"
+              size="sm"
+              @click="handleCancelSync"
+            >
+              <RIcon name="mdi-close-circle-outline" />
+              取消同步
             </RButton>
           </span>
         </div>
