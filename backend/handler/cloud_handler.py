@@ -1175,9 +1175,10 @@ async def sync_single_platform(
         total_bios_count = 0
         last_error: str | None = None
         succeeded = False
-        for p in paths:
+        for idx_p, p in enumerate(paths):
             item = by_path.get(p)
             name = str(item.get("name") or "") if item else ""
+            is_last_path = idx_p == len(paths) - 1
 
             def _sub_progress(
                 sub_added: int,
@@ -1203,6 +1204,7 @@ async def sync_single_platform(
                     path=p,
                     name=name,
                     on_progress=_sub_progress if on_progress is not None else None,
+                    regroup=is_last_path,
                 )
                 succeeded = True
                 total_added += int(res.get("added") or 0)
@@ -1370,8 +1372,8 @@ def list_sync_jobs() -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for r in rows:
         item = dict(r)
-        # If a previous container/worker died mid-job (>15 min stale), reset to idle
-        if item.get("status") == "running" and (now - int(item.get("updated_at") or 0)) > 900:
+        # If a previous container/worker died mid-job (>3 min stale), reset to idle
+        if item.get("status") == "running" and (now - int(item.get("updated_at") or 0)) > 180:
             item["status"] = "idle"
         out.append(item)
     return out
@@ -2026,6 +2028,7 @@ async def sync_catalog_to_library(
     name: str = "",
     region: str = "",
     on_progress: Any = None,
+    regroup: bool = True,
 ) -> dict[str, Any]:
     """Import Minerva platform games into RomM `roms` table with missing_from_fs=True."""
     from sqlalchemy import select
@@ -2159,7 +2162,8 @@ async def sync_catalog_to_library(
 
             # Auto-group regional/revision variants of the same title in RomM's RomSiblingGroup
             # Links scraped Rom.name, zh-TW aliases, and filename-without-tags so local + cloud ROMs merge cleanly.
-            _regroup_platform_roms_by_title(session, platform.id)
+            if regroup:
+                _regroup_platform_roms_by_title(session, platform.id)
 
         with _get_conn() as conn:
             conn.execute(
@@ -2171,23 +2175,24 @@ async def sync_catalog_to_library(
 
     added, bios_added, skipped = await asyncio.to_thread(_persist_catalog_sync)
 
-    try:
-        tw_map, cross_aliases = await _ensure_tw_mapping_cache(platform_id=platform.id)
-        if tw_map or cross_aliases:
-            await asyncio.to_thread(
-                batch_rename_roms_zh,
-                tw_map,
-                platform_id=platform.id,
-                aliases=cross_aliases,
-                preserve_original=True,
-            )
-    except Exception as exc:
-        log.warning(f"Minerva: auto zh-TW alias sync skipped for platform {platform.id}: {exc}")
+    if regroup:
+        try:
+            tw_map, cross_aliases = await _ensure_tw_mapping_cache(platform_id=platform.id)
+            if tw_map or cross_aliases:
+                await asyncio.to_thread(
+                    batch_rename_roms_zh,
+                    tw_map,
+                    platform_id=platform.id,
+                    aliases=cross_aliases,
+                    preserve_original=True,
+                )
+        except Exception as exc:
+            log.warning(f"Minerva: auto zh-TW alias sync skipped for platform {platform.id}: {exc}")
 
-    try:
-        await asyncio.to_thread(_share_existing_covers_for_platform, platform.id)
-    except Exception as exc:
-        log.warning(f"Minerva: cover share skipped for platform {platform.id}: {exc}")
+        try:
+            await asyncio.to_thread(_share_existing_covers_for_platform, platform.id)
+        except Exception as exc:
+            log.warning(f"Minerva: cover share skipped for platform {platform.id}: {exc}")
 
     return {
         "platform_id": platform.id,

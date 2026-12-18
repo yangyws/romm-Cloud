@@ -153,8 +153,7 @@ async function loadSyncJobsHistory() {
         r.status === "idle" &&
         (saved.status === "ok" ||
           saved.status === "no_match" ||
-          saved.status === "error" ||
-          saved.status === "running")
+          saved.status === "error")
       ) {
         r.status = saved.status;
         r.added = saved.added ?? 0;
@@ -679,7 +678,7 @@ onMounted(() => {
               <template v-else-if="r.status === 'pending'">等待中</template>
               <template v-else-if="r.status === 'running'">
                 <span class="r-minerva-sync__running-text">
-                  <RIcon name="mdi-loading" class="r-minerva-sync__spin" />
+                  <span class="r-minerva-sync__spinner" aria-hidden="true" />
                   <template v-if="r.total_catalog > 0 || (r.total_bios || 0) > 0">
                     同步中：共 {{ r.total_catalog.toLocaleString() }} 筆遊戲<template
                       v-if="(r.total_bios || 0) > 0"
@@ -1017,8 +1016,15 @@ onMounted(() => {
   gap: 0.35rem;
 }
 
-.r-minerva-sync__spin {
-  animation: r-minerva-spin 1s linear infinite;
+.r-minerva-sync__spinner {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(56, 189, 248, 0.3);
+  border-top-color: #38bdf8;
+  border-radius: 50%;
+  animation: r-minerva-spin 0.8s linear infinite;
+  flex-shrink: 0;
 }
 
 @keyframes r-minerva-spin {
