@@ -1369,6 +1369,12 @@ async def scan_platforms(
     if MetadataSource.SS in metadata_sources:
         await begin_ss_scan()
     begin_sigil_scan()
+    if scan_scope != "local":
+        try:
+            from handler import cloud_handler
+            cloud_handler.scan_debug_log(f"scan_platforms enter scope={scan_scope} type={scan_type}")
+        except Exception:
+            pass
 
     fs_platforms: list[str] = []
     if not roms_ids:
@@ -1482,9 +1488,17 @@ async def scan_platforms(
             for platform_slug in platforms_to_scan:
                 plat = db_platforms_by_slug.get(platform_slug)
                 if plat:
-                    total_roms += cloud_handler.count_cloud_roms_for_scan(
-                        plat.id, include_covered=include_covered
-                    )
+                    try:
+                        total_roms += cloud_handler.count_cloud_roms_for_scan(
+                            plat.id, include_covered=include_covered
+                        )
+                    except Exception as exc:
+                        cloud_handler.scan_debug_log(
+                            f"ERR count_cloud_roms {platform_slug}: {type(exc).__name__}: {exc}"
+                        )
+            cloud_handler.scan_debug_log(
+                f"scan_platforms counted total_platforms={total_platforms} total_roms={total_roms}"
+            )
 
     await scan_stats.update(
         audience=audience,
