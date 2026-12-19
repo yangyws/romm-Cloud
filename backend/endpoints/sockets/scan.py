@@ -1639,10 +1639,16 @@ async def scan_platforms(
 
             if not roms_ids and scan_scope == "cloud":
                 include_covered = scan_type == ScanType.COMPLETE
-                cloud_handler.scan_debug_log(
-                    f"cloud_scan start pids={scanned_pids} scan_type={scan_type} sources={metadata_sources}"
+                ordered_pids = sorted(
+                    scanned_pids,
+                    key=lambda p_id: cloud_handler.count_cloud_roms_for_scan(
+                        p_id, include_covered=include_covered
+                    ),
                 )
-                for pid in scanned_pids:
+                cloud_handler.scan_debug_log(
+                    f"cloud_scan start pids={ordered_pids} scan_type={scan_type} sources={metadata_sources}"
+                )
+                for pid in ordered_pids:
                     plat = db_platform_handler.get_platform(pid)
                     if not plat:
                         await scan_stats.increment(

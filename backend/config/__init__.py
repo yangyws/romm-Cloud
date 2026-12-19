@@ -330,7 +330,7 @@ OIDC_AUTH_PARAMS: Final[dict[str, str]] = parse_oidc_auth_params(
 )
 
 # SCANS
-SCAN_TIMEOUT: Final[int] = safe_int(_get_env("SCAN_TIMEOUT"), 60 * 60 * 4)  # 4 hours
+SCAN_TIMEOUT: Final[int] = safe_int(_get_env("SCAN_TIMEOUT"), 60 * 60 * 72)  # 72 hours
 SCAN_WORKERS: Final[int] = max(1, safe_int(_get_env("SCAN_WORKERS"), 4))
 
 # TASKS
