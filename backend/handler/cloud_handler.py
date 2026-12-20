@@ -320,6 +320,7 @@ def _get_conn() -> sqlite3.Connection:
             display_name TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'idle',
             added INTEGER NOT NULL DEFAULT 0,
+            removed INTEGER NOT NULL DEFAULT 0,
             bios_added INTEGER NOT NULL DEFAULT 0,
             total_catalog INTEGER NOT NULL DEFAULT 0,
             total_bios INTEGER NOT NULL DEFAULT 0,
@@ -328,12 +329,14 @@ def _get_conn() -> sqlite3.Connection:
         )
         """
     )
-    try:
-        conn.execute(
-            "ALTER TABLE sync_jobs ADD COLUMN total_bios INTEGER NOT NULL DEFAULT 0"
-        )
-    except sqlite3.OperationalError:
-        pass
+    for alter_sql in (
+        "ALTER TABLE sync_jobs ADD COLUMN total_bios INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE sync_jobs ADD COLUMN removed INTEGER NOT NULL DEFAULT 0",
+    ):
+        try:
+            conn.execute(alter_sql)
+        except sqlite3.OperationalError:
+            pass
     conn.commit()
     _SCHEMA_READY_PATH = db_file
     return conn
@@ -1285,14 +1288,15 @@ def _write_sync_job(data: dict[str, Any]) -> None:
         conn.execute(
             """
             INSERT OR REPLACE INTO sync_jobs
-                (platform_id, display_name, status, added, bios_added, total_catalog, total_bios, error, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (platform_id, display_name, status, added, removed, bios_added, total_catalog, total_bios, error, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 int(data["platform_id"]),
                 str(data.get("display_name") or ""),
                 str(data.get("status") or "idle"),
                 int(data.get("added") or 0),
+                int(data.get("removed") or 0),
                 int(data.get("bios_added") or 0),
                 int(data.get("total_catalog") or 0),
                 int(data.get("total_bios") or 0),
@@ -1366,6 +1370,7 @@ def start_sync_single_platform_job(platform_id: int) -> dict[str, Any]:
         "display_name": str(platform_id),
         "status": "running",
         "added": 0,
+        "removed": 0,
         "bios_added": 0,
         "total_catalog": 0,
         "error": None,
@@ -1381,7 +1386,7 @@ def get_sync_single_platform_status(platform_id: int) -> dict[str, Any]:
     with _get_conn() as conn:
         row = conn.execute(
             """
-            SELECT platform_id, display_name, status, added, bios_added, total_catalog, total_bios, error
+            SELECT platform_id, display_name, status, added, removed, bios_added, total_catalog, total_bios, error
             FROM sync_jobs
             WHERE platform_id = ?
             """,
@@ -1393,6 +1398,7 @@ def get_sync_single_platform_status(platform_id: int) -> dict[str, Any]:
             "display_name": str(platform_id),
             "status": "idle",
             "added": 0,
+            "removed": 0,
             "bios_added": 0,
             "total_catalog": 0,
             "total_bios": 0,
@@ -1407,7 +1413,7 @@ def list_sync_jobs() -> list[dict[str, Any]]:
     with _get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT platform_id, display_name, status, added, bios_added, total_catalog, total_bios, error, updated_at
+            SELECT platform_id, display_name, status, added, removed, bios_added, total_catalog, total_bios, error, updated_at
             FROM sync_jobs
             """
         ).fetchall()
