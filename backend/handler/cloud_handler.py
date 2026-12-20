@@ -1173,6 +1173,7 @@ async def sync_single_platform(
         total_bios_added = 0
         total_catalog = 0
         total_bios_count = 0
+        valid_names_all: set[str] = set()
         last_error: str | None = None
         succeeded = False
         for idx_p, p in enumerate(paths):
@@ -1205,6 +1206,7 @@ async def sync_single_platform(
                     name=name,
                     on_progress=_sub_progress if on_progress is not None else None,
                     regroup=is_last_path,
+                    out_valid_names=valid_names_all,
                 )
                 succeeded = True
                 total_added += int(res.get("added") or 0)
@@ -1216,6 +1218,41 @@ async def sync_single_platform(
                 log.warning(
                     f"Minerva: cloud sync failed for platform {platform_id} ({p}): {exc}"
                 )
+
+        if succeeded and not last_error and valid_names_all:
+            def _prune_stale_cloud_roms() -> int:
+                from sqlalchemy import delete, select
+                from handler.database.base_handler import sync_session
+                from models.rom import Rom
+
+                with sync_session.begin() as session:
+                    existing = set(
+                        session.scalars(
+                            select(Rom.fs_name).where(
+                                Rom.platform_id == platform_id,
+                                Rom.missing_from_fs.is_(True),
+                            )
+                        ).all()
+                    )
+                    stale = list(existing - valid_names_all)
+                    for si in range(0, len(stale), 500):
+                        session.execute(
+                            delete(Rom).where(
+                                Rom.platform_id == platform_id,
+                                Rom.missing_from_fs.is_(True),
+                                Rom.fs_name.in_(stale[si : si + 500]),
+                            )
+                        )
+                    return len(stale)
+
+            try:
+                pruned = await asyncio.to_thread(_prune_stale_cloud_roms)
+                if pruned:
+                    log.info(
+                        f"Minerva: pruned {pruned} stale cloud ROM(s) from platform {platform_id}"
+                    )
+            except Exception as exc:
+                log.warning(f"Minerva: prune stale cloud ROMs failed for {platform_id}: {exc}")
 
         base["added"] = total_added
         base["bios_added"] = total_bios_added
@@ -2281,6 +2318,7 @@ async def sync_catalog_to_library(
     region: str = "",
     on_progress: Any = None,
     regroup: bool = True,
+    out_valid_names: set[str] | None = None,
 ) -> dict[str, Any]:
     """Import Minerva platform games into RomM `roms` table with missing_from_fs=True."""
     from sqlalchemy import select
@@ -2484,6 +2522,11 @@ async def sync_catalog_to_library(
             await asyncio.to_thread(_share_existing_covers_for_platform, platform.id)
         except Exception as exc:
             log.warning(f"Minerva: cover share skipped for platform {platform.id}: {exc}")
+
+    if out_valid_names is not None:
+        out_valid_names.update(
+            str(it.get("file_name") or "") for it in items if it.get("file_name")
+        )
 
     return {
         "platform_id": platform.id,
