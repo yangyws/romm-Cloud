@@ -1237,6 +1237,7 @@ async def sync_single_platform(
                             select(Rom.fs_name).where(
                                 Rom.platform_id == platform_id,
                                 Rom.missing_from_fs.is_(True),
+                                Rom.fs_path.like("%/__cloud__"),
                             )
                         ).all()
                     )
@@ -1246,6 +1247,7 @@ async def sync_single_platform(
                             delete(Rom).where(
                                 Rom.platform_id == platform_id,
                                 Rom.missing_from_fs.is_(True),
+                                Rom.fs_path.like("%/__cloud__"),
                                 Rom.fs_name.in_(stale[si : si + 500]),
                             )
                         )
@@ -1685,6 +1687,7 @@ def _cloud_cover_scan_filters(
     clauses: list[Any] = [
         Rom.platform_id == platform_id,
         Rom.missing_from_fs.is_(True),
+        Rom.fs_path.like("%/__cloud__"),
         ~Rom.fs_name.ilike("%(dlc)%"),
         ~Rom.fs_name.ilike("%(update)%"),
         ~Rom.fs_name.ilike("%(updates)%"),
