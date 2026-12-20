@@ -24,6 +24,7 @@ interface CloudSyncPlatformSummary {
   cloud_rom_count: number;
   selected: boolean;
   added: number;
+  removed?: number;
   bios_added: number;
   total_catalog: number;
   total_bios?: number;
@@ -354,6 +355,7 @@ async function handleSyncAllCloud() {
                 );
                 data = res.data;
                 row.added = data.added ?? row.added;
+                row.removed = data.removed ?? row.removed ?? 0;
                 row.bios_added = data.bios_added ?? row.bios_added;
                 row.total_catalog = data.total_catalog ?? row.total_catalog;
                 row.total_bios = data.total_bios ?? row.total_bios ?? 0;
@@ -376,10 +378,14 @@ async function handleSyncAllCloud() {
             continue;
           }
           row.added = data.added ?? 0;
+          row.removed = data.removed ?? 0;
           row.bios_added = data.bios_added ?? 0;
           row.total_catalog = data.total_catalog ?? 0;
           row.total_bios = data.total_bios ?? 0;
-          row.cloud_rom_count = baseCloudCount + (row.added || 0);
+          row.cloud_rom_count = Math.max(
+            0,
+            baseCloudCount + (row.added || 0) - (row.removed || 0),
+          );
           row.status = data.status || "ok";
           row.error = data.error ?? null;
         } catch (err: unknown) {
@@ -695,7 +701,7 @@ onMounted(() => {
                   v-if="(r.total_bios || 0) > 0"
                 >
                   、{{ (r.total_bios || 0).toLocaleString() }} 筆 BIOS</template
-                >（+{{ r.added.toLocaleString() }} ROM<template
+                >（<template v-if="r.added > 0 || (r.removed || 0) === 0">+{{ r.added.toLocaleString() }} ROM</template><template v-if="r.added > 0 && (r.removed || 0) > 0">、</template><template v-if="(r.removed || 0) > 0">-{{ (r.removed || 0).toLocaleString() }} ROM</template><template
                   v-if="r.bios_added > 0"
                 >
                   、+{{ r.bios_added.toLocaleString() }} BIOS</template

@@ -1146,6 +1146,7 @@ async def sync_single_platform(
         "slug": "",
         "display_name": str(platform_id),
         "added": 0,
+        "removed": 0,
         "bios_added": 0,
         "total_catalog": 0,
         "total_bios": 0,
@@ -1170,6 +1171,7 @@ async def sync_single_platform(
             return base
 
         total_added = 0
+        total_removed = 0
         total_bios_added = 0
         total_catalog = 0
         total_bios_count = 0
@@ -1210,6 +1212,7 @@ async def sync_single_platform(
                 )
                 succeeded = True
                 total_added += int(res.get("added") or 0)
+                total_removed += int(res.get("removed") or 0)
                 total_bios_added += int(res.get("bios_added") or 0)
                 total_catalog += int(res.get("total_catalog") or 0)
                 total_bios_count += int(res.get("total_bios") or 0)
@@ -1248,6 +1251,7 @@ async def sync_single_platform(
             try:
                 pruned = await asyncio.to_thread(_prune_stale_cloud_roms)
                 if pruned:
+                    total_removed += pruned
                     log.info(
                         f"Minerva: pruned {pruned} stale cloud ROM(s) from platform {platform_id}"
                     )
@@ -1255,6 +1259,7 @@ async def sync_single_platform(
                 log.warning(f"Minerva: prune stale cloud ROMs failed for {platform_id}: {exc}")
 
         base["added"] = total_added
+        base["removed"] = total_removed
         base["bios_added"] = total_bios_added
         base["total_catalog"] = total_catalog
         base["total_bios"] = total_bios_count
@@ -2377,23 +2382,25 @@ async def sync_catalog_to_library(
     fw_rel_path = fs_firmware_handler.get_firmware_fs_structure(
         platform.fs_slug, platform.slug
     )
-    def _persist_catalog_sync() -> tuple[int, int, int]:
+    def _persist_catalog_sync() -> tuple[int, int, int, int]:
         added_count = 0
         bios_count = 0
         skipped_count = 0
+        removed_count = 0
         with sync_session.begin() as session:
             if junk_names:
                 from sqlalchemy import delete
 
                 junk_list = list(junk_names)
                 for ji in range(0, len(junk_list), 500):
-                    session.execute(
+                    del_res = session.execute(
                         delete(Rom).where(
                             Rom.platform_id == platform.id,
                             Rom.missing_from_fs.is_(True),
                             Rom.fs_name.in_(junk_list[ji : ji + 500]),
                         )
                     )
+                    removed_count += int(del_res.rowcount or 0)
             from models.rom import compute_full_path_hash
 
             existing_rows = session.scalars(
@@ -2500,9 +2507,9 @@ async def sync_catalog_to_library(
                 (int(platform_id), path),
             )
             conn.commit()
-        return added_count, bios_count, skipped_count
+        return added_count, bios_count, skipped_count, removed_count
 
-    added, bios_added, skipped = await asyncio.to_thread(_persist_catalog_sync)
+    added, bios_added, skipped, removed = await asyncio.to_thread(_persist_catalog_sync)
 
     if regroup:
         try:
@@ -2532,6 +2539,7 @@ async def sync_catalog_to_library(
         "platform_id": platform.id,
         "platform_name": platform.custom_name or platform.name,
         "added": added,
+        "removed": removed,
         "bios_added": bios_added,
         "skipped": skipped,
         "total_catalog": games_total,
