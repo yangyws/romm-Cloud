@@ -425,8 +425,12 @@ async function handleSyncAllCloud() {
         "已暫停同步（可點擊「只選未完成 / 失敗」接續同步剩餘平台）",
       );
     } else {
+      const batchAdded = queue.reduce((acc, r) => acc + (r.added || 0), 0);
+      const batchRemoved = queue.reduce((acc, r) => acc + (r.removed || 0), 0);
+      const removedPart =
+        batchRemoved > 0 ? `，移除 ${batchRemoved.toLocaleString()} 筆` : "";
       snackbar.success(
-        `已同步 ${queue.length} 個勾選平台（目前累計 ${totalSyncCatalog.value.toLocaleString()} 筆，新增 ${totalSyncAdded.value.toLocaleString()} 筆）`,
+        `已同步 ${queue.length} 個勾選平台（本次新增 ${batchAdded.toLocaleString()} 筆${removedPart}；全平台累計 ${totalSyncCatalog.value.toLocaleString()} 筆）`,
       );
     }
   } catch (err: unknown) {
