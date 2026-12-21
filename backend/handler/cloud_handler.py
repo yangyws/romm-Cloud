@@ -1773,7 +1773,7 @@ def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> 
 
     rules = _load_cloud_exclude_rules()
     path_junk_names = _get_cached_path_junk_names(rules=rules)
-    exact_names = rules.get("exact_names", ())
+    exact_names_set = rules.get("exact_names_set", frozenset())
     with sync_session.begin() as session:
         session.execute(
             delete(Rom).where(
@@ -1796,15 +1796,23 @@ def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> 
                     Rom.fs_name.in_(path_junk_names[ji : ji + 500]),
                 )
             )
-        for ei in range(0, len(exact_names), 500):
-            session.execute(
-                delete(Rom).where(
+        if exact_names_set:
+            candidate_rows = session.execute(
+                select(Rom.id, Rom.fs_name).where(
                     Rom.platform_id == platform_id,
                     Rom.missing_from_fs.is_(True),
                     Rom.fs_path.like("%/__cloud__"),
-                    func.lower(Rom.fs_name).in_(exact_names[ei : ei + 500]),
                 )
-            )
+            ).all()
+            exact_delete_ids = [
+                row[0]
+                for row in candidate_rows
+                if row[1] and str(row[1]).lower() in exact_names_set
+            ]
+            for ei in range(0, len(exact_delete_ids), 500):
+                session.execute(
+                    delete(Rom).where(Rom.id.in_(exact_delete_ids[ei : ei + 500]))
+                )
         stmt = select(Rom.id).where(
             *_cloud_cover_scan_filters(platform_id, include_covered, rules=rules)
         )
