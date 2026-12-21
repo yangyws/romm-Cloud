@@ -1635,7 +1635,7 @@ def _merge_rule_list(defaults: tuple[str, ...], extra: Any) -> tuple[str, ...]:
     return tuple(seen)
 
 
-def _load_cloud_exclude_rules() -> dict[str, tuple[str, ...]]:
+def _load_cloud_exclude_rules() -> dict[str, Any]:
     """Load dynamic exclusion rules from minerva/cloud_exclude_rules.json (merged with defaults)."""
     default_payload = {
         "substrings": list(_CLOUD_JUNK_SUBSTRINGS),
@@ -1645,6 +1645,7 @@ def _load_cloud_exclude_rules() -> dict[str, tuple[str, ...]]:
         "torrent_keywords": list(_CLOUD_JUNK_TORRENT_KEYWORDS),
         "cover_skip_prefixes": [],
         "cover_skip_substrings": [],
+        "exact_names": [],
     }
     rules_path = _minerva_base() / "cloud_exclude_rules.json"
     data: dict[str, Any] = {}
@@ -1661,6 +1662,7 @@ def _load_cloud_exclude_rules() -> dict[str, tuple[str, ...]]:
     except Exception as exc:
         log.warning(f"Minerva: failed to load cloud_exclude_rules.json: {exc}")
 
+    exact_names = _merge_rule_list((), data.get("exact_names"))
     return {
         "substrings": _merge_rule_list(_CLOUD_JUNK_SUBSTRINGS, data.get("substrings")),
         "prefixes": _merge_rule_list(_CLOUD_JUNK_PREFIXES, data.get("prefixes")),
@@ -1671,16 +1673,18 @@ def _load_cloud_exclude_rules() -> dict[str, tuple[str, ...]]:
         ),
         "cover_skip_prefixes": _merge_rule_list((), data.get("cover_skip_prefixes")),
         "cover_skip_substrings": _merge_rule_list((), data.get("cover_skip_substrings")),
+        "exact_names": exact_names,
+        "exact_names_set": frozenset(exact_names),
     }
 
 
 def _cloud_cover_scan_filters(
     platform_id: int,
     include_covered: bool,
-    rules: dict[str, tuple[str, ...]] | None = None,
+    rules: dict[str, Any] | None = None,
 ) -> list[Any]:
     """Shared WHERE clauses for cloud cover scanning (excludes DLC/Update/non-game items)."""
-    from sqlalchemy import or_
+    from sqlalchemy import func, or_
     from models.rom import Rom
 
     active_rules = rules or _load_cloud_exclude_rules()
@@ -1697,6 +1701,9 @@ def _cloud_cover_scan_filters(
         *[~Rom.fs_name.ilike(f"{pfx}%") for pfx in active_rules["cover_skip_prefixes"]],
         *[~Rom.fs_name.ilike(f"%{tag}%") for tag in active_rules["cover_skip_substrings"]],
     ]
+    exact_names = active_rules.get("exact_names", ())
+    for ei in range(0, len(exact_names), 2000):
+        clauses.append(~func.lower(Rom.fs_name).in_(exact_names[ei : ei + 2000]))
     if not include_covered:
         clauses.append(or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""))
     return clauses
@@ -1759,18 +1766,20 @@ def _get_cached_path_junk_names(
 
 def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> list[Any]:
     """Return cloud (missing_from_fs=True) ROMs for native metadata/cover scanning."""
-    from sqlalchemy import delete, or_, select
+    from sqlalchemy import delete, func, or_, select
     from handler.database import db_rom_handler
     from handler.database.base_handler import sync_session
     from models.rom import Rom
 
     rules = _load_cloud_exclude_rules()
     path_junk_names = _get_cached_path_junk_names(rules=rules)
+    exact_names = rules.get("exact_names", ())
     with sync_session.begin() as session:
         session.execute(
             delete(Rom).where(
                 Rom.platform_id == platform_id,
                 Rom.missing_from_fs.is_(True),
+                Rom.fs_path.like("%/__cloud__"),
                 or_(
                     *[Rom.fs_name.ilike(f"%{tag}%") for tag in rules["substrings"]],
                     *[Rom.fs_name.ilike(f"{pfx}%") for pfx in rules["prefixes"]],
@@ -1783,7 +1792,17 @@ def get_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -> 
                 delete(Rom).where(
                     Rom.platform_id == platform_id,
                     Rom.missing_from_fs.is_(True),
+                    Rom.fs_path.like("%/__cloud__"),
                     Rom.fs_name.in_(path_junk_names[ji : ji + 500]),
+                )
+            )
+        for ei in range(0, len(exact_names), 500):
+            session.execute(
+                delete(Rom).where(
+                    Rom.platform_id == platform_id,
+                    Rom.missing_from_fs.is_(True),
+                    Rom.fs_path.like("%/__cloud__"),
+                    func.lower(Rom.fs_name).in_(exact_names[ei : ei + 500]),
                 )
             )
         stmt = select(Rom.id).where(
@@ -2910,7 +2929,7 @@ _SPOTPASS_JUNK_RE = re.compile(
 def _is_cloud_junk_item(
     item: dict[str, Any],
     catalog_path: str = "",
-    rules: dict[str, tuple[str, ...]] | None = None,
+    rules: dict[str, Any] | None = None,
 ) -> bool:
     """Filter out non-game system telemetry/SpotPass dumps (e.g. 16-char hash IDs)."""
     fname = str(item.get("file_name") or "").strip()
@@ -2922,6 +2941,8 @@ def _is_cloud_junk_item(
         return True
     active_rules = rules or _load_cloud_exclude_rules()
     fname_lower = fname.lower()
+    if fname_lower in active_rules.get("exact_names_set", ()):
+        return True
     if any(tag in fname_lower for tag in active_rules["substrings"]):
         return True
     if fname_lower.startswith(active_rules["prefixes"]):
