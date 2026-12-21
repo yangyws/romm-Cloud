@@ -1684,7 +1684,7 @@ def _cloud_cover_scan_filters(
     rules: dict[str, Any] | None = None,
 ) -> list[Any]:
     """Shared WHERE clauses for cloud cover scanning (excludes DLC/Update/non-game items)."""
-    from sqlalchemy import func, or_
+    from sqlalchemy import or_
     from models.rom import Rom
 
     active_rules = rules or _load_cloud_exclude_rules()
@@ -1701,9 +1701,6 @@ def _cloud_cover_scan_filters(
         *[~Rom.fs_name.ilike(f"{pfx}%") for pfx in active_rules["cover_skip_prefixes"]],
         *[~Rom.fs_name.ilike(f"%{tag}%") for tag in active_rules["cover_skip_substrings"]],
     ]
-    exact_names = active_rules.get("exact_names", ())
-    for ei in range(0, len(exact_names), 2000):
-        clauses.append(~func.lower(Rom.fs_name).in_(exact_names[ei : ei + 2000]))
     if not include_covered:
         clauses.append(or_(Rom.path_cover_s.is_(None), Rom.path_cover_s == ""))
     return clauses
@@ -1716,11 +1713,18 @@ def count_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -
     from models.rom import Rom
 
     rules = _load_cloud_exclude_rules()
+    exact_names_set = rules.get("exact_names_set", frozenset())
     with sync_session.begin() as session:
-        stmt = select(func.count(Rom.id)).where(
-            *_cloud_cover_scan_filters(platform_id, include_covered, rules=rules)
+        filters = _cloud_cover_scan_filters(platform_id, include_covered, rules=rules)
+        if not exact_names_set:
+            stmt = select(func.count(Rom.id)).where(*filters)
+            return int(session.scalar(stmt) or 0)
+        stmt = select(Rom.fs_name).where(*filters)
+        return sum(
+            1
+            for name in session.scalars(stmt)
+            if not name or str(name).lower() not in exact_names_set
         )
-        return int(session.scalar(stmt) or 0)
 
 
 def _get_cached_path_junk_names(
