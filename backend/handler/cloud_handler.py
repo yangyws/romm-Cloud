@@ -1716,15 +1716,31 @@ def count_cloud_roms_for_scan(platform_id: int, include_covered: bool = False) -
     exact_names_set = rules.get("exact_names_set", frozenset())
     with sync_session.begin() as session:
         filters = _cloud_cover_scan_filters(platform_id, include_covered, rules=rules)
-        if not exact_names_set:
+        if not exact_names_set and include_covered:
             stmt = select(func.count(Rom.id)).where(*filters)
             return int(session.scalar(stmt) or 0)
         stmt = select(Rom.fs_name).where(*filters)
-        return sum(
-            1
+        remaining = [
+            str(name)
             for name in session.scalars(stmt)
             if not name or str(name).lower() not in exact_names_set
-        )
+        ]
+    if not include_covered:
+        try:
+            dump_path = _minerva_base() / "uncovered_roms.json"
+            payload: dict[str, list[str]] = {}
+            if dump_path.exists():
+                parsed = json.loads(dump_path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    payload = parsed
+            payload[str(platform_id)] = sorted(remaining)
+            dump_path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+    return len(remaining)
 
 
 def _get_cached_path_junk_names(
